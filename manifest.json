@@ -1,0 +1,79 @@
+{
+  "manifest_version": 3,
+  "name": "Jammer",
+  "version": "1.1.0",
+  "description": "Cross-platform Spotify & YouTube Music jamming with clock-synced playback, role themes, and always-on ad blocking.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "declarativeNetRequest",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://open.spotify.com/*",
+    "https://api.spotify.com/*",
+    "https://music.youtube.com/*",
+    "https://jammer-4723e-default-rtdb.asia-southeast1.firebasedatabase.app/*"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "adblock_rules",
+        "enabled": true,
+        "path": "rules/adblock_rules.json"
+      }
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://open.spotify.com/*",
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "content/adblock_main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://open.spotify.com/*",
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "content/adblock_dom.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://open.spotify.com/*"
+      ],
+      "js": [
+        "config.js",
+        "content/matcher.js",
+        "content/adapter_spotify.js",
+        "content/sync.js",
+        "content/widget.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "config.js",
+        "content/matcher.js",
+        "content/adapter_ytm.js",
+        "content/sync.js",
+        "content/widget.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
