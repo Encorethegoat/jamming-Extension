@@ -2,6 +2,7 @@
   if (document.getElementById("jammer-root")) return;
   const sync = window.JAMMER_SYNC;
   const adapter = window.JAMMER_ADAPTER;
+  const lyrics = window.JAMMER_LYRICS;
 
   const host = document.createElement("div");
   host.id = "jammer-root";
@@ -25,7 +26,7 @@
         --muted: #9a9aa8;
         --sub-border: #2c2c35;
 
-        width: 306px;
+        width: 312px;
         background: var(--bg);
         color: #f4f4f5;
         border: 2px solid var(--border);
@@ -34,7 +35,6 @@
         transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
       }
 
-      /* Controller Theme (Host or Collab) */
       .dock[data-theme="controller"] {
         --bg: #0c0e0a;
         --header-bg: #161b10;
@@ -47,7 +47,6 @@
         --sub-border: #2c381c;
       }
 
-      /* Member / Listener Theme */
       .dock[data-theme="member"] {
         --bg: #080d14;
         --header-bg: #0f1b28;
@@ -70,6 +69,7 @@
         background: var(--header-bg);
         border-bottom: 2px solid var(--sub-border);
         cursor: grab;
+        gap: 6px;
       }
       .header:active { cursor: grabbing; }
       .brand {
@@ -110,17 +110,24 @@
         display: inline-block;
       }
 
-      .min-btn {
+      .hdr-btns {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .icon-btn {
         background: transparent;
         border: 1px solid var(--sub-border);
         color: #fff;
-        width: 22px;
         height: 22px;
+        padding: 0 6px;
         cursor: pointer;
-        font-weight: 700;
+        font-size: 10px;
+        font-weight: 800;
         line-height: 1;
       }
-      .min-btn:hover { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+      .icon-btn:hover { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+      .min-btn { width: 22px; padding: 0; }
 
       .body { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
       .dock.collapsed .body { display: none; }
@@ -180,6 +187,11 @@
         cursor: pointer;
       }
       .tiny-btn:hover { border-color: var(--accent); color: var(--accent); }
+      .tiny-btn.active {
+        border-color: var(--accent);
+        color: var(--accent);
+        font-weight: 800;
+      }
 
       .meta {
         font-size: 11px;
@@ -192,7 +204,6 @@
         white-space: nowrap;
       }
 
-      /* Scrubber & Time */
       .progress-wrap {
         display: flex;
         flex-direction: column;
@@ -221,7 +232,6 @@
         color: var(--muted);
       }
 
-      /* Playback Controls Bar */
       .controls {
         display: grid;
         grid-template-columns: repeat(5, 1fr);
@@ -272,6 +282,7 @@
         align-items: center;
         justify-content: space-between;
         font-size: 11px;
+        gap: 6px;
       }
       .members {
         display: flex;
@@ -333,7 +344,10 @@
           <span class="badge">${adapter.platform === "spotify" ? "SP" : "YTM"}</span>
           <span class="role-pill" id="rolePill">HOST</span>
         </div>
-        <button class="min-btn" id="minBtn" title="Minimize">–</button>
+        <div class="hdr-btns">
+          <button class="icon-btn" id="lyricsBtn" title="Open Fullscreen Lyrical Page">♪ LYRICS</button>
+          <button class="icon-btn min-btn" id="minBtn" title="Minimize">–</button>
+        </div>
       </div>
 
       <div class="body">
@@ -352,13 +366,13 @@
           <div class="room-bar">
             <span class="code" id="roomCodeText">------</span>
             <div style="display:flex;gap:4px;">
-              <button class="tiny-btn" id="resyncBtn" title="Snap to room track & time">⟳ SYNC</button>
+              <button class="tiny-btn" id="resyncBtn" title="Snap to room track & time now">⟳ SYNC</button>
               <button class="tiny-btn" id="copyBtn">COPY</button>
             </div>
           </div>
 
           <div class="mode-row">
-            <span>Control Mode:</span>
+            <button class="tiny-btn active" id="autoSyncBtn" title="Toggle 10-second automatic sync">AUTO: 10s</button>
             <button class="tiny-btn" id="modeBtn">HOST ONLY</button>
           </div>
 
@@ -419,7 +433,6 @@
     return `${m}:${r < 10 ? "0" : ""}${r}`;
   }
 
-  // FIX: Stop keyboard events inside Shadow DOM inputs from leaking to Spotify / YTM global hotkeys ('r', 'l', 'm', 'space', etc.)
   ["keydown", "keypress", "keyup"].forEach((evtName) => {
     shadow.addEventListener(evtName, (e) => {
       const tag = e.target && e.target.tagName;
@@ -429,7 +442,6 @@
     });
   });
 
-  // Load saved nickname
   if (chrome && chrome.storage && chrome.storage.local) {
     chrome.storage.local.get(["jammerNick"], (res) => {
       if (res && res.jammerNick && !$("nickInput").value) {
@@ -438,9 +450,12 @@
     });
   }
 
-  // Enter key shortcuts
   $("codeInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") $("joinBtn").click();
+  });
+
+  $("lyricsBtn").addEventListener("click", () => {
+    if (lyrics) lyrics.toggle();
   });
 
   $("minBtn").addEventListener("click", () => {
@@ -448,10 +463,9 @@
     $("minBtn").textContent = dock.classList.contains("collapsed") ? "+" : "–";
   });
 
-  // Draggable dock
   let dragging = false, offsetX = 0, offsetY = 0;
   $("dragHandle").addEventListener("mousedown", (e) => {
-    if (e.target.id === "minBtn") return;
+    if (e.target.id === "minBtn" || e.target.id === "lyricsBtn") return;
     dragging = true;
     const rect = host.getBoundingClientRect();
     offsetX = e.clientX - rect.left;
@@ -466,7 +480,6 @@
   });
   window.addEventListener("mouseup", () => { dragging = false; });
 
-  // Lobby actions
   $("createBtn").addEventListener("click", async () => {
     $("statusText").textContent = "Calibrating clock & creating...";
     try {
@@ -497,13 +510,17 @@
 
   $("resyncBtn").addEventListener("click", () => sync.forceResync());
 
+  $("autoSyncBtn").addEventListener("click", () => {
+    const st = sync.getPublicState();
+    sync.setAutoSync(!st.autoSyncEnabled);
+  });
+
   $("modeBtn").addEventListener("click", () => {
     const st = sync.getPublicState();
     if (st.role !== "host") return;
     sync.setMode(st.mode === "host" ? "collab" : "host");
   });
 
-  // Playback Controls
   $("prevBtn").addEventListener("click", () => sync.controlPrev());
   $("back10Btn").addEventListener("click", () => sync.controlNudge(-10));
   $("playPauseBtn").addEventListener("click", () => sync.controlTogglePlay());
@@ -534,6 +551,12 @@
     $("progressBar").classList.toggle("locked", !enabled);
   }
 
+  function updateAutoSyncPill(enabled, leftSec) {
+    const btn = $("autoSyncBtn");
+    btn.classList.toggle("active", Boolean(enabled));
+    btn.textContent = enabled ? `AUTO: ${leftSec || 10}s` : "AUTO: OFF";
+  }
+
   sync.onUpdate((event, payload) => {
     if (event === "status") {
       $("statusText").textContent = payload;
@@ -551,6 +574,7 @@
 
       const absD = Math.abs(payload.drift || 0);
       $("driftTag").textContent = absD < 0.35 ? "SYNC: LOCKED" : `DRIFT: ${absD.toFixed(1)}s`;
+      updateAutoSyncPill(payload.autoSyncEnabled, payload.autoSyncLeftSec);
       return;
     }
 
@@ -602,6 +626,7 @@
 
       if (inRoom) {
         setControlsEnabled(payload.isController);
+        updateAutoSyncPill(payload.autoSyncEnabled, 10);
         $("roomCodeText").textContent = payload.roomCode;
         $("modeBtn").textContent = payload.mode === "collab" ? "COLLAB" : "HOST ONLY";
         $("modeBtn").style.opacity = payload.role === "host" ? "1" : "0.65";

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Jammer",
-  "version": "1.2.0",
-  "description": "Cross-platform Spotify & YouTube Music jamming with zero-reload SPA sync, full dock controls, role themes, and always-on ad blocking.",
+  "version": "1.4.0",
+  "description": "Cross-platform Spotify & YouTube Music jamming with aesthetic synced lyrical page, 10s autosync, role themes, and always-on ad blocking.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -16,6 +16,7 @@
     "https://open.spotify.com/*",
     "https://api.spotify.com/*",
     "https://music.youtube.com/*",
+    "https://lrclib.net/*",
     "https://jammer-4723e-default-rtdb.asia-southeast1.firebasedatabase.app/*"
   ],
   "declarative_net_request": {
@@ -58,6 +59,7 @@
         "content/matcher.js",
         "content/adapter_spotify.js",
         "content/sync.js",
+        "content/lyrics.js",
         "content/widget.js"
       ],
       "run_at": "document_idle"
@@ -71,6 +73,7 @@
         "content/matcher.js",
         "content/adapter_ytm.js",
         "content/sync.js",
+        "content/lyrics.js",
         "content/widget.js"
       ],
       "run_at": "document_idle"

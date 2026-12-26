@@ -15,6 +15,14 @@ window.JAMMER_ADAPTER = (() => {
     return "";
   }
 
+  function getArtwork(meta) {
+    if (meta && Array.isArray(meta.artwork) && meta.artwork.length) {
+      return meta.artwork[meta.artwork.length - 1].src || meta.artwork[0].src || "";
+    }
+    const img = document.querySelector("ytmusic-player-bar img.image, ytmusic-player-bar img");
+    return (img && img.src) || "";
+  }
+
   function getState() {
     const video = getVideo();
     const player = document.querySelector("#movie_player") || document.querySelector(".html5-video-player");
@@ -46,6 +54,7 @@ window.JAMMER_ADAPTER = (() => {
       id: getVideoId(),
       title,
       artist,
+      artwork: getArtwork(meta),
       duration,
       position,
       isPlaying,
@@ -125,7 +134,6 @@ window.JAMMER_ADAPTER = (() => {
     });
   }
 
-  // Zero-reload SPA track switcher (NO "Leave site?" popup!)
   function playTrack(candidate) {
     if (!candidate || !candidate.id) return Promise.resolve(false);
     const currentId = getVideoId();
@@ -138,7 +146,6 @@ window.JAMMER_ADAPTER = (() => {
       const reqId = `play_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const timer = setTimeout(() => {
         window.removeEventListener("message", onRes);
-        // Ultra-safe fallback with beforeunload suppressed
         window.postMessage({ type: "JAMMER_SUPPRESS_BEFOREUNLOAD" }, "*");
         setTimeout(() => {
           window.location.href = `https://music.youtube.com/watch?v=${candidate.id}`;

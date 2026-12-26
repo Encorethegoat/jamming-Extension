@@ -4,7 +4,6 @@
   let lastSpotifyToken = null;
   let suppressBeforeUnloadUntil = 0;
 
-  // Neutralize "Leave site?" popups when Jammer triggers a track navigation
   const origAddEventListener = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function (type, listener, options) {
     if (type === "beforeunload" && (this === window || this === document)) {
@@ -52,7 +51,6 @@
     return lastSpotifyToken;
   }
 
-  // Reply to adapter_spotify.js whenever it asks for the cached token (fixes document_start vs document_idle race!)
   if (host.includes("spotify.com")) {
     window.addEventListener("message", (event) => {
       if (event.source !== window || !event.data) return;
@@ -120,12 +118,10 @@
     return response;
   };
 
-  // YouTube Music MAIN-world bridge: Search + Zero-Reload SPA Track Switching
   if (host.includes("music.youtube.com")) {
     window.addEventListener("message", async (event) => {
       if (event.source !== window || !event.data) return;
 
-      // 1. Zero-reload SPA track switch (eliminates "Leave site?" popup completely!)
       if (event.data.type === "JAMMER_YTM_PLAY_REQ") {
         const { reqId, videoId } = event.data;
         let ok = false;
@@ -143,7 +139,6 @@
           };
 
           if (app) {
-            // Method A: Polymer yt-navigate event (standard YT Music internal SPA router)
             app.dispatchEvent(
               new CustomEvent("yt-navigate", {
                 bubbles: true,
@@ -153,7 +148,6 @@
             );
             ok = true;
           } else {
-            // Method B: Direct player loadVideoById if available
             const mp = document.getElementById("movie_player");
             if (mp && typeof mp.loadVideoById === "function") {
               mp.loadVideoById(videoId);
@@ -166,7 +160,6 @@
         return;
       }
 
-      // 2. No-API internal YTM search
       if (event.data.type === "JAMMER_YTM_SEARCH_REQ") {
         const { reqId, query } = event.data;
         try {
@@ -193,7 +186,6 @@
           const data = await res.json();
           let results = parseYtmSearch(data);
 
-          // If Songs filter returned nothing, retry unfiltered search (catches covers/remixes/videos)
           if (!results.length) {
             const res2 = await originalFetch(`/youtubei/v1/search?key=${encodeURIComponent(apiKey)}&prettyPrint=false`, {
               method: "POST",

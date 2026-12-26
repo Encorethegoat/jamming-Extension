@@ -9,7 +9,6 @@ window.JAMMER_ADAPTER = (() => {
     }
   });
 
-  // Immediately request cached token captured at document_start
   function requestToken() {
     window.postMessage({ type: "JAMMER_REQUEST_SPOTIFY_TOKEN" }, "*");
   }
@@ -39,6 +38,14 @@ window.JAMMER_ADAPTER = (() => {
       if (m) return m[1];
     }
     return "";
+  }
+
+  function getArtwork(meta) {
+    if (meta && Array.isArray(meta.artwork) && meta.artwork.length) {
+      return meta.artwork[meta.artwork.length - 1].src || meta.artwork[0].src || "";
+    }
+    const img = document.querySelector('[data-testid="cover-art-image"], [data-testid="now-playing-widget"] img');
+    return (img && img.src) || "";
   }
 
   function detectIsPlaying(position) {
@@ -92,6 +99,7 @@ window.JAMMER_ADAPTER = (() => {
       id: getTrackIdFromDom(),
       title,
       artist,
+      artwork: getArtwork(meta),
       duration,
       position,
       isPlaying,
@@ -227,7 +235,6 @@ window.JAMMER_ADAPTER = (() => {
         });
         if (res.ok || res.status === 204) return true;
 
-        // If 404 (no active device), fetch Web Player device_id and retry
         if (res.status === 404) {
           const devId = await getWebDeviceId(tok);
           if (devId) {
@@ -245,7 +252,6 @@ window.JAMMER_ADAPTER = (() => {
       } catch (_) {}
     }
 
-    // Fallback: suppress beforeunload popup and navigate cleanly
     if (candidate.url) {
       window.postMessage({ type: "JAMMER_SUPPRESS_BEFOREUNLOAD" }, "*");
       setTimeout(() => {
