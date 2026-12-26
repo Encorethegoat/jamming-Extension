@@ -2,16 +2,67 @@
   const originalFetch = window.fetch;
   const host = location.hostname;
   let lastSpotifyToken = null;
+  let suppressBeforeUnloadUntil = 0;
 
-  function emitSpotifyToken(authHeader) {
+  // Neutralize "Leave site?" popups when Jammer triggers a track navigation
+  const origAddEventListener = EventTarget.prototype.addEventListener;
+  EventTarget.prototype.addEventListener = function (type, listener, options) {
+    if (type === "beforeunload" && (this === window || this === document)) {
+      const wrapped = function (e) {
+        if (Date.now() < suppressBeforeUnloadUntil) {
+          return undefined;
+        }
+        return typeof listener === "function" ? listener.call(this, e) : undefined;
+      };
+      return origAddEventListener.call(this, type, wrapped, options);
+    }
+    return origAddEventListener.call(this, type, listener, options);
+  };
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || !event.data) return;
+    if (event.data.type === "JAMMER_SUPPRESS_BEFOREUNLOAD") {
+      suppressBeforeUnloadUntil = Date.now() + 5000;
+      try { window.onbeforeunload = null; } catch (_) {}
+    }
+  });
+
+  function emitSpotifyToken(authHeader, force = false) {
     if (!authHeader || typeof authHeader !== "string") return;
     if (authHeader.startsWith("Bearer ")) {
       const token = authHeader.slice(7).trim();
-      if (token && token !== lastSpotifyToken) {
+      if (token && (force || token !== lastSpotifyToken)) {
         lastSpotifyToken = token;
         window.postMessage({ type: "JAMMER_SPOTIFY_TOKEN", token }, "*");
       }
     }
+  }
+
+  function tryReadSpotifySessionScript() {
+    try {
+      const el = document.getElementById("session");
+      if (el && el.textContent) {
+        const parsed = JSON.parse(el.textContent);
+        if (parsed && parsed.accessToken) {
+          lastSpotifyToken = parsed.accessToken;
+          return parsed.accessToken;
+        }
+      }
+    } catch (_) {}
+    return lastSpotifyToken;
+  }
+
+  // Reply to adapter_spotify.js whenever it asks for the cached token (fixes document_start vs document_idle race!)
+  if (host.includes("spotify.com")) {
+    window.addEventListener("message", (event) => {
+      if (event.source !== window || !event.data) return;
+      if (event.data.type === "JAMMER_REQUEST_SPOTIFY_TOKEN") {
+        const tok = lastSpotifyToken || tryReadSpotifySessionScript();
+        if (tok) {
+          window.postMessage({ type: "JAMMER_SPOTIFY_TOKEN", token: tok }, "*");
+        }
+      }
+    });
   }
 
   const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
@@ -69,38 +120,95 @@
     return response;
   };
 
+  // YouTube Music MAIN-world bridge: Search + Zero-Reload SPA Track Switching
   if (host.includes("music.youtube.com")) {
     window.addEventListener("message", async (event) => {
-      if (event.source !== window || !event.data || event.data.type !== "JAMMER_YTM_SEARCH_REQ") {
+      if (event.source !== window || !event.data) return;
+
+      // 1. Zero-reload SPA track switch (eliminates "Leave site?" popup completely!)
+      if (event.data.type === "JAMMER_YTM_PLAY_REQ") {
+        const { reqId, videoId } = event.data;
+        let ok = false;
+        try {
+          const app = document.querySelector("ytmusic-app");
+          const endpoint = {
+            watchEndpoint: {
+              videoId,
+              watchEndpointMusicSupportedConfigs: {
+                watchEndpointMusicConfig: {
+                  musicVideoType: "MUSIC_VIDEO_TYPE_ATV"
+                }
+              }
+            }
+          };
+
+          if (app) {
+            // Method A: Polymer yt-navigate event (standard YT Music internal SPA router)
+            app.dispatchEvent(
+              new CustomEvent("yt-navigate", {
+                bubbles: true,
+                composed: true,
+                detail: { endpoint }
+              })
+            );
+            ok = true;
+          } else {
+            // Method B: Direct player loadVideoById if available
+            const mp = document.getElementById("movie_player");
+            if (mp && typeof mp.loadVideoById === "function") {
+              mp.loadVideoById(videoId);
+              ok = true;
+            }
+          }
+        } catch (_) {}
+
+        window.postMessage({ type: "JAMMER_YTM_PLAY_RES", reqId, ok }, "*");
         return;
       }
-      const { reqId, query } = event.data;
-      try {
-        const ytcfg = window.ytcfg;
-        const apiKey = ytcfg && ytcfg.get ? ytcfg.get("INNERTUBE_API_KEY") : null;
-        const context = ytcfg && ytcfg.get ? ytcfg.get("INNERTUBE_CONTEXT") : null;
 
-        if (!apiKey || !context) {
-          window.postMessage({ type: "JAMMER_YTM_SEARCH_RES", reqId, results: [] }, "*");
-          return;
+      // 2. No-API internal YTM search
+      if (event.data.type === "JAMMER_YTM_SEARCH_REQ") {
+        const { reqId, query } = event.data;
+        try {
+          const ytcfg = window.ytcfg;
+          const apiKey = ytcfg && ytcfg.get ? ytcfg.get("INNERTUBE_API_KEY") : null;
+          const context = ytcfg && ytcfg.get ? ytcfg.get("INNERTUBE_CONTEXT") : null;
+
+          if (!apiKey || !context) {
+            window.postMessage({ type: "JAMMER_YTM_SEARCH_RES", reqId, results: [] }, "*");
+            return;
+          }
+
+          const res = await originalFetch(`/youtubei/v1/search?key=${encodeURIComponent(apiKey)}&prettyPrint=false`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({
+              context,
+              query,
+              params: "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D"
+            })
+          });
+
+          const data = await res.json();
+          let results = parseYtmSearch(data);
+
+          // If Songs filter returned nothing, retry unfiltered search (catches covers/remixes/videos)
+          if (!results.length) {
+            const res2 = await originalFetch(`/youtubei/v1/search?key=${encodeURIComponent(apiKey)}&prettyPrint=false`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              body: JSON.stringify({ context, query })
+            });
+            const data2 = await res2.json();
+            results = parseYtmSearch(data2);
+          }
+
+          window.postMessage({ type: "JAMMER_YTM_SEARCH_RES", reqId, results }, "*");
+        } catch (err) {
+          window.postMessage({ type: "JAMMER_YTM_SEARCH_RES", reqId, results: [], error: String(err) }, "*");
         }
-
-        const res = await originalFetch(`/youtubei/v1/search?key=${encodeURIComponent(apiKey)}&prettyPrint=false`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({
-            context,
-            query,
-            params: "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D"
-          })
-        });
-
-        const data = await res.json();
-        const results = parseYtmSearch(data);
-        window.postMessage({ type: "JAMMER_YTM_SEARCH_RES", reqId, results }, "*");
-      } catch (err) {
-        window.postMessage({ type: "JAMMER_YTM_SEARCH_RES", reqId, results: [], error: String(err) }, "*");
       }
     });
   }

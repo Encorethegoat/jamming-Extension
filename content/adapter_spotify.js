@@ -9,6 +9,20 @@ window.JAMMER_ADAPTER = (() => {
     }
   });
 
+  // Immediately request cached token captured at document_start
+  function requestToken() {
+    window.postMessage({ type: "JAMMER_REQUEST_SPOTIFY_TOKEN" }, "*");
+  }
+  requestToken();
+  setTimeout(requestToken, 1200);
+
+  async function ensureToken() {
+    if (spotifyToken) return spotifyToken;
+    requestToken();
+    await new Promise((r) => setTimeout(r, 300));
+    return spotifyToken;
+  }
+
   function parseTime(str) {
     if (!str) return 0;
     const parts = str.trim().split(":").map((n) => parseInt(n, 10));
@@ -19,7 +33,7 @@ window.JAMMER_ADAPTER = (() => {
   }
 
   function getTrackIdFromDom() {
-    const link = document.querySelector('[data-testid="context-item-link"]');
+    const link = document.querySelector('[data-testid="context-item-link"], [data-testid="now-playing-widget"] a[href*="/track/"]');
     if (link && link.getAttribute("href")) {
       const m = link.getAttribute("href").match(/\/track\/([a-zA-Z0-9]+)/);
       if (m) return m[1];
@@ -36,13 +50,11 @@ window.JAMMER_ADAPTER = (() => {
       lastPosVal = position;
     }
 
-    // 1. MediaSession playbackState (most reliable when present)
     if (navigator.mediaSession && navigator.mediaSession.playbackState) {
       if (navigator.mediaSession.playbackState === "playing") return true;
       if (navigator.mediaSession.playbackState === "paused") return false;
     }
 
-    // 2. Play/Pause button aria-label
     const playBtn = document.querySelector('[data-testid="control-button-playpause"]');
     if (playBtn) {
       const aria = (playBtn.getAttribute("aria-label") || playBtn.getAttribute("title") || "").toLowerCase();
@@ -50,14 +62,17 @@ window.JAMMER_ADAPTER = (() => {
       if (aria.includes("play")) return false;
     }
 
-    // 3. Fallback: did playback-position advance within the last 1.8s?
     return now - lastPosChangedAt < 1800;
   }
 
   function getState() {
     const meta = navigator.mediaSession && navigator.mediaSession.metadata;
-    const domTitle = document.querySelector('[data-testid="context-item-info-title"]')?.textContent?.trim() || "";
-    const domArtist = document.querySelector('[data-testid="context-item-info-subtitles"]')?.textContent?.trim() || "";
+    const domTitle =
+      document.querySelector('[data-testid="context-item-info-title"]')?.textContent?.trim() ||
+      document.querySelector('[data-testid="context-item-link"]')?.textContent?.trim() ||
+      "";
+    const domArtist =
+      document.querySelector('[data-testid="context-item-info-subtitles"]')?.textContent?.trim() || "";
 
     const title = (meta && meta.title) || domTitle;
     const artist = (meta && meta.artist) || domArtist;
@@ -88,22 +103,36 @@ window.JAMMER_ADAPTER = (() => {
     const cur = getState();
     if (cur && cur.isPlaying === shouldPlay) return;
 
-    // Try clicking UI play/pause button first (works on both Free & Premium)
     const playBtn = document.querySelector('[data-testid="control-button-playpause"]');
     if (playBtn) {
       playBtn.click();
       return;
     }
 
-    // Fallback to Spotify Web API if token available
-    if (spotifyToken) {
+    const tok = await ensureToken();
+    if (tok) {
       try {
         await fetch(`https://api.spotify.com/v1/me/player/${shouldPlay ? "play" : "pause"}`, {
           method: "PUT",
-          headers: { Authorization: `Bearer ${spotifyToken}` }
+          headers: { Authorization: `Bearer ${tok}` }
         });
       } catch (_) {}
     }
+  }
+
+  function togglePlay() {
+    const cur = getState();
+    setPlaying(!(cur && cur.isPlaying));
+  }
+
+  function nextTrack() {
+    const btn = document.querySelector('[data-testid="control-button-skip-forward"]');
+    if (btn) btn.click();
+  }
+
+  function prevTrack() {
+    const btn = document.querySelector('[data-testid="control-button-skip-back"]');
+    if (btn) btn.click();
   }
 
   async function seekTo(sec) {
@@ -111,19 +140,18 @@ window.JAMMER_ADAPTER = (() => {
     if (!state || !state.duration || !Number.isFinite(sec) || sec < 0) return;
     const clamped = Math.max(0, Math.min(state.duration - 1, sec));
 
-    // 1. Prefer Spotify Web API seek (millisecond-accurate, no UI quirks)
-    if (spotifyToken) {
+    const tok = await ensureToken();
+    if (tok) {
       try {
         const ms = Math.round(clamped * 1000);
         const res = await fetch(`https://api.spotify.com/v1/me/player/seek?position_ms=${ms}`, {
           method: "PUT",
-          headers: { Authorization: `Bearer ${spotifyToken}` }
+          headers: { Authorization: `Bearer ${tok}` }
         });
         if (res.ok || res.status === 204) return;
       } catch (_) {}
     }
 
-    // 2. Fallback: Pointer + Mouse events on progress bar
     const bar =
       document.querySelector('[data-testid="playback-progressbar"] [data-testid="progress-bar"]') ||
       document.querySelector('[data-testid="playback-progressbar"]');
@@ -143,11 +171,12 @@ window.JAMMER_ADAPTER = (() => {
   }
 
   async function searchTrack(title, artist) {
-    if (!spotifyToken) return [];
+    const tok = await ensureToken();
+    if (!tok) return [];
     const q = encodeURIComponent(`${title} ${artist || ""}`.trim());
     try {
       const res = await fetch(`https://api.spotify.com/v1/search?q=${q}&type=track&limit=6`, {
-        headers: { Authorization: `Bearer ${spotifyToken}` }
+        headers: { Authorization: `Bearer ${tok}` }
       });
       if (!res.ok) return [];
       const data = await res.json();
@@ -166,25 +195,62 @@ window.JAMMER_ADAPTER = (() => {
     }
   }
 
+  async function getWebDeviceId(tok) {
+    try {
+      const res = await fetch("https://api.spotify.com/v1/me/player/devices", {
+        headers: { Authorization: `Bearer ${tok}` }
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const devs = data.devices || [];
+      const active = devs.find((d) => d.is_active) || devs.find((d) => /web player/i.test(d.name)) || devs[0];
+      return active ? active.id : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async function playTrack(candidate) {
     if (!candidate) return false;
     const uri = candidate.uri || (candidate.id ? `spotify:track:${candidate.id}` : null);
-    if (spotifyToken && uri) {
+    const tok = await ensureToken();
+
+    if (tok && uri) {
       try {
-        const res = await fetch("https://api.spotify.com/v1/me/player/play", {
+        let res = await fetch("https://api.spotify.com/v1/me/player/play", {
           method: "PUT",
           headers: {
-            Authorization: `Bearer ${spotifyToken}`,
+            Authorization: `Bearer ${tok}`,
             "Content-Type": "application/json"
           },
           body: JSON.stringify({ uris: [uri] })
         });
         if (res.ok || res.status === 204) return true;
+
+        // If 404 (no active device), fetch Web Player device_id and retry
+        if (res.status === 404) {
+          const devId = await getWebDeviceId(tok);
+          if (devId) {
+            res = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(devId)}`, {
+              method: "PUT",
+              headers: {
+                Authorization: `Bearer ${tok}`,
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({ uris: [uri] })
+            });
+            if (res.ok || res.status === 204) return true;
+          }
+        }
       } catch (_) {}
     }
 
+    // Fallback: suppress beforeunload popup and navigate cleanly
     if (candidate.url) {
-      window.location.href = candidate.url;
+      window.postMessage({ type: "JAMMER_SUPPRESS_BEFOREUNLOAD" }, "*");
+      setTimeout(() => {
+        window.location.href = candidate.url;
+      }, 60);
       return true;
     }
     return false;
@@ -195,6 +261,9 @@ window.JAMMER_ADAPTER = (() => {
     getState,
     play: () => setPlaying(true),
     pause: () => setPlaying(false),
+    togglePlay,
+    nextTrack,
+    prevTrack,
     seekTo,
     searchTrack,
     playTrack

@@ -71,6 +71,27 @@ window.JAMMER_ADAPTER = (() => {
     }
   }
 
+  function togglePlay() {
+    const video = getVideo();
+    if (!video) {
+      const btn = document.querySelector("#play-pause-button");
+      if (btn) btn.click();
+      return;
+    }
+    if (video.paused) play();
+    else pause();
+  }
+
+  function nextTrack() {
+    const btn = document.querySelector(".next-button, ytmusic-player-bar [aria-label='Next'], ytmusic-player-bar [title='Next']");
+    if (btn) btn.click();
+  }
+
+  function prevTrack() {
+    const btn = document.querySelector(".previous-button, ytmusic-player-bar [aria-label='Previous'], ytmusic-player-bar [title='Previous']");
+    if (btn) btn.click();
+  }
+
   function seekTo(sec) {
     const video = getVideo();
     if (video && Number.isFinite(sec) && sec >= 0) {
@@ -104,15 +125,46 @@ window.JAMMER_ADAPTER = (() => {
     });
   }
 
-  async function playTrack(candidate) {
-    if (!candidate || !candidate.id) return false;
-    const targetUrl = `https://music.youtube.com/watch?v=${candidate.id}`;
-    if (location.href !== targetUrl) {
-      window.location.href = targetUrl;
-    } else {
+  // Zero-reload SPA track switcher (NO "Leave site?" popup!)
+  function playTrack(candidate) {
+    if (!candidate || !candidate.id) return Promise.resolve(false);
+    const currentId = getVideoId();
+    if (currentId && currentId === candidate.id) {
       play();
+      return Promise.resolve(true);
     }
-    return true;
+
+    return new Promise((resolve) => {
+      const reqId = `play_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const timer = setTimeout(() => {
+        window.removeEventListener("message", onRes);
+        // Ultra-safe fallback with beforeunload suppressed
+        window.postMessage({ type: "JAMMER_SUPPRESS_BEFOREUNLOAD" }, "*");
+        setTimeout(() => {
+          window.location.href = `https://music.youtube.com/watch?v=${candidate.id}`;
+        }, 60);
+        resolve(true);
+      }, 2500);
+
+      function onRes(event) {
+        if (event.source !== window || !event.data || event.data.type !== "JAMMER_YTM_PLAY_RES") return;
+        if (event.data.reqId !== reqId) return;
+        clearTimeout(timer);
+        window.removeEventListener("message", onRes);
+        if (event.data.ok) {
+          resolve(true);
+        } else {
+          window.postMessage({ type: "JAMMER_SUPPRESS_BEFOREUNLOAD" }, "*");
+          setTimeout(() => {
+            window.location.href = `https://music.youtube.com/watch?v=${candidate.id}`;
+          }, 60);
+          resolve(true);
+        }
+      }
+
+      window.addEventListener("message", onRes);
+      window.postMessage({ type: "JAMMER_YTM_PLAY_REQ", reqId, videoId: candidate.id }, "*");
+    });
   }
 
   return {
@@ -120,6 +172,9 @@ window.JAMMER_ADAPTER = (() => {
     getState,
     play,
     pause,
+    togglePlay,
+    nextTrack,
+    prevTrack,
     seekTo,
     searchTrack,
     playTrack

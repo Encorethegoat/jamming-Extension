@@ -4,7 +4,7 @@ window.JAMMER_SYNC = (() => {
   const matcher = window.JAMMER_MATCHER;
 
   let clientId = "u_" + Math.random().toString(36).slice(2, 10);
-  let clockOffset = 0; // serverTime - localTime (ms)
+  let clockOffset = 0;
   let roomCode = null;
   let role = null; // "host" | "guest"
   let nickname = "Listener";
@@ -14,8 +14,10 @@ window.JAMMER_SYNC = (() => {
   let syncCheckTimer = null;
   let anchorTimer = null;
   let heartbeatTimer = null;
+  let uiTickTimer = null;
   let lastLocalSnapshot = null;
-  let lastSyncedTrackKey = "";
+  let lastMatchAttemptKey = "";
+  let lastMatchAttemptAt = 0;
   let lastAppliedSeq = 0;
   let suppressBroadcastUntil = 0;
   let pendingSyncToken = 0;
@@ -48,15 +50,15 @@ window.JAMMER_SYNC = (() => {
     return `${cfg.FIREBASE_URL}/rooms/${code}${subPath}.json`;
   }
 
-  async function fbRequest(url, method = "GET", body = null) {
+  async function fbRequest(url, method = "GET", body = null, keepalive = false) {
     const opts = { method, headers: { "Content-Type": "application/json" } };
     if (body !== null) opts.body = JSON.stringify(body);
+    if (keepalive) opts.keepalive = true;
     const res = await fetch(url, opts);
     if (!res.ok) throw new Error(`Firebase ${method} failed (${res.status})`);
     return res.json();
   }
 
-  // Calibrate local PC clock against Firebase server time (fixes cross-PC clock skew)
   async function calibrateClock() {
     try {
       const probeUrl = `${cfg.FIREBASE_URL}/_clock/${clientId}.json`;
@@ -76,7 +78,8 @@ window.JAMMER_SYNC = (() => {
   function saveSession() {
     if (chrome && chrome.storage && chrome.storage.local) {
       chrome.storage.local.set({
-        jammerSession: roomCode ? { roomCode, role, nickname, clientId } : null
+        jammerSession: roomCode ? { roomCode, role, nickname, clientId } : null,
+        jammerNick: nickname
       });
     }
   }
@@ -92,6 +95,12 @@ window.JAMMER_SYNC = (() => {
     if (!pb.isPlaying) return pb.position || 0;
     const elapsed = Math.max(0, (serverNow() - (pb.timestamp || serverNow())) / 1000);
     return (pb.position || 0) + elapsed;
+  }
+
+  function isAuthoritativeLocally() {
+    if (!roomCode || !roomData) return false;
+    if (roomData.mode === "host") return role === "host";
+    return roomData.updatedBy === clientId;
   }
 
   async function createRoom(name) {
@@ -134,7 +143,6 @@ window.JAMMER_SYNC = (() => {
     roomData = initial;
     lastAppliedSeq = 1;
     lastLocalSnapshot = local ? { ...local } : null;
-    lastSyncedTrackKey = local ? `${local.title}::${local.artist}` : "";
     saveSession();
     startRealtime(code);
     emit("state", getPublicState());
@@ -180,7 +188,7 @@ window.JAMMER_SYNC = (() => {
     role = null;
     roomData = null;
     lastLocalSnapshot = null;
-    lastSyncedTrackKey = "";
+    lastMatchAttemptKey = "";
     lastAppliedSeq = 0;
     lastDriftSec = 0;
     saveSession();
@@ -215,20 +223,16 @@ window.JAMMER_SYNC = (() => {
       emit("status", "Reconnecting...");
     };
 
-    // Fast local player polling (detects song start, pause, play, seek immediately)
     pollTimer = setInterval(checkLocalChanges, cfg.POLL_INTERVAL_MS);
-
-    // Continuous drift-correction & playback state enforcement
     syncCheckTimer = setInterval(enforceDriftLock, cfg.SYNC_CHECK_MS);
-
-    // Periodic host anchor broadcast while playing to keep clocks tightly aligned
-    anchorTimer = setInterval(broadcastHostAnchor, cfg.HOST_ANCHOR_MS);
-
-    // Presence heartbeat
+    anchorTimer = setInterval(broadcastAnchor, cfg.HOST_ANCHOR_MS);
     heartbeatTimer = setInterval(() => {
       if (!roomCode) return;
       fbRequest(roomUrl(roomCode, `/members/${clientId}/lastSeen`), "PUT", serverNow()).catch(() => {});
     }, cfg.HEARTBEAT_MS);
+
+    // 500ms UI timer for smooth scrubber bar & time display
+    uiTickTimer = setInterval(emitProgressTick, 500);
   }
 
   function stopRealtime() {
@@ -237,7 +241,22 @@ window.JAMMER_SYNC = (() => {
     if (syncCheckTimer) { clearInterval(syncCheckTimer); syncCheckTimer = null; }
     if (anchorTimer) { clearInterval(anchorTimer); anchorTimer = null; }
     if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+    if (uiTickTimer) { clearInterval(uiTickTimer); uiTickTimer = null; }
     pendingSyncToken++;
+  }
+
+  function emitProgressTick() {
+    if (!roomCode) return;
+    const local = adapter.getState();
+    const pb = roomData && roomData.playback;
+    const pos = isAuthoritativeLocally()
+      ? (local ? local.position : 0)
+      : (local ? local.position : computeExpectedPos(pb));
+    const dur = (local && local.duration) || (roomData && roomData.track && roomData.track.duration) || 0;
+    const isPlaying = isAuthoritativeLocally()
+      ? Boolean(local && local.isPlaying)
+      : Boolean(pb && pb.isPlaying);
+    emit("progress", { position: pos, duration: dur, isPlaying, drift: lastDriftSec });
   }
 
   function applyPathPatch(target, path, data) {
@@ -265,11 +284,18 @@ window.JAMMER_SYNC = (() => {
       roomData = applyPathPatch(roomData, msg.path, msg.data);
       emit("state", getPublicState());
 
-      // Ignore member-heartbeat-only patches
+      // Ignore presence heartbeat updates
       if (msg.path && msg.path.startsWith("/members")) return;
 
+      // Silent anchor updates only adjust drift on non-authoritative clients
+      if (msg.path === "/playback") {
+        if (!isAuthoritativeLocally()) enforceDriftLock();
+        return;
+      }
+
+      // Full state / track / seq update
       const incomingSeq = roomData?.seq || 0;
-      if (roomData && roomData.updatedBy !== clientId && incomingSeq >= lastAppliedSeq) {
+      if (roomData && roomData.updatedBy !== clientId && incomingSeq > lastAppliedSeq) {
         lastAppliedSeq = incomingSeq;
         applyRemoteState(roomData, false);
       }
@@ -277,10 +303,10 @@ window.JAMMER_SYNC = (() => {
   }
 
   async function broadcastState(cur) {
+    if (!roomCode || !cur) return;
     const now = serverNow();
     const nextSeq = (roomData?.seq || 0) + 1;
     lastAppliedSeq = nextSeq;
-    lastSyncedTrackKey = `${cur.title}::${cur.artist}`;
 
     const payload = {
       seq: nextSeq,
@@ -302,7 +328,7 @@ window.JAMMER_SYNC = (() => {
 
     try {
       await fbRequest(roomUrl(roomCode), "PATCH", payload);
-      emit("status", cur.isPlaying ? "Broadcasting: Playing" : "Broadcasting: Paused");
+      emit("status", cur.isPlaying ? "Synced: Playing" : "Synced: Paused");
     } catch (_) {}
   }
 
@@ -313,7 +339,6 @@ window.JAMMER_SYNC = (() => {
     const cur = adapter.getState();
     if (!cur) return;
 
-    // FIX 1: If no song was playing before and one just started, broadcast immediately!
     if (!lastLocalSnapshot) {
       lastLocalSnapshot = { ...cur };
       const roomHasTrack = Boolean(roomData && roomData.track && roomData.track.title);
@@ -334,13 +359,12 @@ window.JAMMER_SYNC = (() => {
       ? lastLocalSnapshot.position + cfg.POLL_INTERVAL_MS / 1000
       : lastLocalSnapshot.position;
 
-    const seeked = Math.abs(cur.position - expectedLocalPos) > 2.4;
+    const seeked = Math.abs(cur.position - expectedLocalPos) > 2.2;
 
-    // Also catch if room doesn't know playback started yet
     const roomDesyncedStart =
       cur.isPlaying &&
       (!roomData?.track?.title || !roomData?.playback?.isPlaying) &&
-      roomData?.updatedBy === clientId;
+      isAuthoritativeLocally();
 
     lastLocalSnapshot = { ...cur };
 
@@ -349,24 +373,23 @@ window.JAMMER_SYNC = (() => {
     }
   }
 
-  async function broadcastHostAnchor() {
-    if (!roomCode || role !== "host") return;
+  // Only the currently authoritative controller refreshes the playback anchor
+  async function broadcastAnchor() {
+    if (!roomCode || !isAuthoritativeLocally()) return;
     if (Date.now() < suppressBroadcastUntil) return;
     const cur = adapter.getState();
     if (!cur || !cur.isPlaying) return;
 
-    const now = serverNow();
     try {
       await fbRequest(roomUrl(roomCode, "/playback"), "PUT", {
         isPlaying: true,
         position: cur.position,
-        timestamp: now
+        timestamp: serverNow()
       });
     } catch (_) {}
   }
 
-  // Wait until target player actually loads track, then lock position & play/pause
-  function waitForPlayerAndSync(pb) {
+  function waitForPlayerAndSync(pb, expectedTitle = "") {
     const token = ++pendingSyncToken;
     let attempts = 0;
 
@@ -374,8 +397,10 @@ window.JAMMER_SYNC = (() => {
       if (token !== pendingSyncToken || !roomCode) return;
       attempts++;
       const local = adapter.getState();
-      if (local && local.isReady) {
-        suppressBroadcastUntil = Date.now() + 2500;
+      const titleMatches = !expectedTitle || (local && matcher.scoreCandidate({ title: expectedTitle }, local) >= 45);
+
+      if (local && local.isReady && (titleMatches || attempts > 12)) {
+        suppressBroadcastUntil = Date.now() + 2600;
         const targetPos = computeExpectedPos(pb);
         adapter.seekTo(targetPos);
         if (pb.isPlaying) adapter.play();
@@ -391,13 +416,10 @@ window.JAMMER_SYNC = (() => {
     setTimeout(tryLock, 450);
   }
 
-  // Continuous drift & play-state enforcement (prevents async/time drift!)
   function enforceDriftLock() {
     if (!roomCode || !roomData || !roomData.track || !roomData.playback) return;
-    // Skip if I'm the one who last updated the room
-    if (roomData.updatedBy === clientId) {
+    if (isAuthoritativeLocally()) {
       lastDriftSec = 0;
-      emit("syncMeta", { drift: 0, isPlaying: Boolean(roomData.playback.isPlaying) });
       return;
     }
 
@@ -407,7 +429,7 @@ window.JAMMER_SYNC = (() => {
     const remoteTrack = roomData.track;
     const sameTrack =
       (remoteTrack.sourcePlatform === adapter.platform && remoteTrack.sourceId && local.id === remoteTrack.sourceId) ||
-      matcher.scoreCandidate(remoteTrack, local) >= 72;
+      matcher.scoreCandidate(remoteTrack, local) >= 70;
 
     if (!sameTrack) return;
 
@@ -415,7 +437,6 @@ window.JAMMER_SYNC = (() => {
     const expectedPos = computeExpectedPos(pb);
     const drift = local.position - expectedPos;
     lastDriftSec = drift;
-    emit("syncMeta", { drift, isPlaying: Boolean(pb.isPlaying) });
 
     if (local.isPlaying !== pb.isPlaying) {
       suppressBroadcastUntil = Date.now() + 2000;
@@ -430,7 +451,7 @@ window.JAMMER_SYNC = (() => {
     }
   }
 
-  async function applyRemoteState(data, isInitialJoin) {
+  async function applyRemoteState(data, forceMatch = false) {
     if (!data || !data.track || !data.track.title) return;
     suppressBroadcastUntil = Date.now() + 3000;
 
@@ -444,11 +465,17 @@ window.JAMMER_SYNC = (() => {
       local &&
       (
         (remoteTrack.sourcePlatform === adapter.platform && remoteTrack.sourceId && local.id === remoteTrack.sourceId) ||
-        matcher.scoreCandidate(remoteTrack, local) >= 72
+        matcher.scoreCandidate(remoteTrack, local) >= 70
       );
 
-    if (!sameTrackLocally && (isInitialJoin || lastSyncedTrackKey !== trackKey)) {
-      lastSyncedTrackKey = trackKey;
+    const cooldownActive =
+      !forceMatch &&
+      lastMatchAttemptKey === trackKey &&
+      Date.now() - lastMatchAttemptAt < 6500;
+
+    if (!sameTrackLocally && !cooldownActive) {
+      lastMatchAttemptKey = trackKey;
+      lastMatchAttemptAt = Date.now();
       emit("unavailable", null);
 
       if (remoteTrack.sourcePlatform === adapter.platform && remoteTrack.sourceId) {
@@ -460,7 +487,7 @@ window.JAMMER_SYNC = (() => {
             ? `https://open.spotify.com/track/${remoteTrack.sourceId}`
             : `https://music.youtube.com/watch?v=${remoteTrack.sourceId}`
         });
-        waitForPlayerAndSync(remotePlayback);
+        waitForPlayerAndSync(remotePlayback, remoteTrack.title);
         return;
       }
 
@@ -471,7 +498,7 @@ window.JAMMER_SYNC = (() => {
       if (ranked.isConfident && ranked.best) {
         emit("status", `Matched (${ranked.best.score}%)`);
         await adapter.playTrack(ranked.best);
-        waitForPlayerAndSync(remotePlayback);
+        waitForPlayerAndSync(remotePlayback, ranked.best.title);
       } else {
         adapter.pause();
         emit("unavailable", {
@@ -483,7 +510,6 @@ window.JAMMER_SYNC = (() => {
       return;
     }
 
-    // Same track locally: immediately lock play/pause + timestamp
     if (local && local.isReady) {
       if (local.isPlaying !== remotePlayback.isPlaying) {
         if (remotePlayback.isPlaying) adapter.play();
@@ -494,7 +520,66 @@ window.JAMMER_SYNC = (() => {
       }
       lastLocalSnapshot = { ...local, position: expectedPos, isPlaying: remotePlayback.isPlaying };
     } else {
-      waitForPlayerAndSync(remotePlayback);
+      waitForPlayerAndSync(remotePlayback, remoteTrack.title);
+    }
+  }
+
+  // --- Panel Control Actions ---
+  async function controlTogglePlay() {
+    if (!canControl()) return;
+    adapter.togglePlay();
+    setTimeout(async () => {
+      const cur = adapter.getState();
+      if (cur) {
+        lastLocalSnapshot = { ...cur };
+        await broadcastState(cur);
+      }
+    }, 300);
+  }
+
+  async function controlNext() {
+    if (!canControl()) return;
+    adapter.nextTrack();
+    emit("status", "Skipping next...");
+  }
+
+  async function controlPrev() {
+    if (!canControl()) return;
+    adapter.prevTrack();
+    emit("status", "Previous track...");
+  }
+
+  async function controlSeek(targetSec) {
+    if (!canControl()) return;
+    const cur = adapter.getState();
+    if (!cur || !cur.duration) return;
+    const clamped = Math.max(0, Math.min(cur.duration - 1, targetSec));
+    adapter.seekTo(clamped);
+    const updated = { ...cur, position: clamped };
+    lastLocalSnapshot = updated;
+    await broadcastState(updated);
+  }
+
+  async function controlNudge(deltaSec) {
+    const cur = adapter.getState();
+    if (!cur) return;
+    await controlSeek((cur.position || 0) + deltaSec);
+  }
+
+  async function forceResync() {
+    if (!roomCode) return;
+    emit("status", "Re-syncing with room...");
+    try {
+      await calibrateClock();
+      const fresh = await fbRequest(roomUrl(roomCode), "GET");
+      if (fresh) {
+        roomData = fresh;
+        lastAppliedSeq = fresh.seq || 0;
+        emit("state", getPublicState());
+        await applyRemoteState(fresh, true);
+      }
+    } catch (_) {
+      emit("status", "Re-sync failed");
     }
   }
 
@@ -503,8 +588,21 @@ window.JAMMER_SYNC = (() => {
     suppressBroadcastUntil = Date.now() + 3000;
     await adapter.playTrack(candidate);
     if (roomData && roomData.playback) {
-      waitForPlayerAndSync(roomData.playback);
+      waitForPlayerAndSync(roomData.playback, candidate.title);
     }
+  }
+
+  function getActiveMembers() {
+    const raw = (roomData && roomData.members) || {};
+    const now = serverNow();
+    const out = {};
+    for (const [id, m] of Object.entries(raw)) {
+      if (!m) continue;
+      if (!m.lastSeen || now - m.lastSeen < cfg.MEMBER_STALE_MS || id === clientId) {
+        out[id] = m;
+      }
+    }
+    return out;
   }
 
   function getPublicState() {
@@ -520,12 +618,19 @@ window.JAMMER_SYNC = (() => {
       mode,
       track: roomData && roomData.track,
       playback: roomData && roomData.playback,
-      members: (roomData && roomData.members) || {},
+      members: getActiveMembers(),
       driftSec: lastDriftSec
     };
   }
 
-  // Auto-rejoin previous room with SAME clientId after page navigation
+  // Clean up member entry on tab close
+  window.addEventListener("pagehide", () => {
+    if (roomCode) {
+      fbRequest(roomUrl(roomCode, `/members/${clientId}`), "DELETE", null, true).catch(() => {});
+    }
+  });
+
+  // Auto-rejoin previous room on reload
   if (chrome && chrome.storage && chrome.storage.local) {
     chrome.storage.local.get(["jammerSession"], (res) => {
       const sess = res && res.jammerSession;
@@ -542,6 +647,12 @@ window.JAMMER_SYNC = (() => {
     joinRoom,
     leaveRoom,
     setMode,
+    controlTogglePlay,
+    controlNext,
+    controlPrev,
+    controlSeek,
+    controlNudge,
+    forceResync,
     pickAlternative,
     getPublicState,
     onUpdate

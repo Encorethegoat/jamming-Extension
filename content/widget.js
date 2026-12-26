@@ -14,7 +14,6 @@
     <style>
       * { box-sizing: border-box; font-family: "JetBrains Mono", "Consolas", monospace; }
 
-      /* Theme 1: Idle / Lobby (Monochrome Brutalist) */
       .dock {
         --bg: #0d0d0f;
         --header-bg: #151519;
@@ -26,7 +25,7 @@
         --muted: #9a9aa8;
         --sub-border: #2c2c35;
 
-        width: 296px;
+        width: 306px;
         background: var(--bg);
         color: #f4f4f5;
         border: 2px solid var(--border);
@@ -35,7 +34,7 @@
         transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
       }
 
-      /* Theme 2: Controller (Host or Collab Controller — Electric Lime) */
+      /* Controller Theme (Host or Collab) */
       .dock[data-theme="controller"] {
         --bg: #0c0e0a;
         --header-bg: #161b10;
@@ -48,7 +47,7 @@
         --sub-border: #2c381c;
       }
 
-      /* Theme 3: Member / Listener (Guest in Host-Only Mode — Cyber Cyan) */
+      /* Member / Listener Theme */
       .dock[data-theme="member"] {
         --bg: #080d14;
         --header-bg: #0f1b28;
@@ -134,6 +133,7 @@
         padding: 7px 8px;
         font-size: 12px;
         outline: none;
+        user-select: text;
       }
       input:focus { border-color: var(--accent); }
 
@@ -168,7 +168,7 @@
         justify-content: space-between;
         background: var(--surface);
         border: 1px solid var(--sub-border);
-        padding: 7px 9px;
+        padding: 6px 9px;
       }
       .code { font-size: 15px; font-weight: 900; letter-spacing: 0.14em; color: var(--accent); }
       .tiny-btn {
@@ -190,6 +190,69 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+
+      /* Scrubber & Time */
+      .progress-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .progress-bar {
+        width: 100%;
+        height: 8px;
+        background: var(--surface);
+        border: 1px solid var(--sub-border);
+        cursor: pointer;
+        position: relative;
+        overflow: hidden;
+      }
+      .progress-bar.locked { cursor: not-allowed; opacity: 0.75; }
+      .progress-fill {
+        height: 100%;
+        width: 0%;
+        background: var(--accent);
+        transition: width 0.25s linear;
+      }
+      .time-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 10px;
+        color: var(--muted);
+      }
+
+      /* Playback Controls Bar */
+      .controls {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 5px;
+      }
+      .ctrl-btn {
+        background: var(--surface);
+        color: #fff;
+        border: 1px solid var(--sub-border);
+        padding: 6px 0;
+        font-size: 11px;
+        font-weight: 800;
+        cursor: pointer;
+        text-align: center;
+      }
+      .ctrl-btn.primary {
+        background: var(--accent);
+        color: var(--accent-fg);
+        border-color: var(--accent);
+      }
+      .ctrl-btn:hover:not(:disabled) {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      .ctrl-btn.primary:hover:not(:disabled) {
+        color: var(--accent-fg);
+        filter: brightness(1.08);
+      }
+      .ctrl-btn:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
       }
 
       .telemetry {
@@ -222,14 +285,8 @@
         border: 1px solid var(--sub-border);
         color: #d4d4dc;
       }
-      .chip.ctrl {
-        border-color: #c6ff33;
-        color: #c6ff33;
-      }
-      .chip.mem {
-        border-color: #00e5ff;
-        color: #7ceeff;
-      }
+      .chip.ctrl { border-color: #c6ff33; color: #c6ff33; }
+      .chip.mem { border-color: #00e5ff; color: #7ceeff; }
 
       .status {
         font-size: 10px;
@@ -274,7 +331,7 @@
           <span class="dot" id="liveDot"></span>
           <span>JAMMER</span>
           <span class="badge">${adapter.platform === "spotify" ? "SP" : "YTM"}</span>
-          <span class="role-pill" id="rolePill">CONTROLLER</span>
+          <span class="role-pill" id="rolePill">HOST</span>
         </div>
         <button class="min-btn" id="minBtn" title="Minimize">–</button>
       </div>
@@ -282,10 +339,10 @@
       <div class="body">
         <div id="lobbyView">
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <input id="nickInput" placeholder="Your name (e.g. Encore)" maxlength="20" />
+            <input id="nickInput" placeholder="Your name (e.g. Encore)" maxlength="20" autocomplete="off" />
             <button class="btn" id="createBtn">Create Jam Room</button>
             <div class="row">
-              <input id="codeInput" placeholder="ROOM CODE" maxlength="8" style="text-transform:uppercase;" />
+              <input id="codeInput" placeholder="ROOM CODE" maxlength="8" style="text-transform:uppercase;" autocomplete="off" />
               <button class="btn sec" id="joinBtn" style="flex:0 0 72px;">Join</button>
             </div>
           </div>
@@ -294,7 +351,10 @@
         <div id="roomView" style="display:none;flex-direction:column;gap:8px;">
           <div class="room-bar">
             <span class="code" id="roomCodeText">------</span>
-            <button class="tiny-btn" id="copyBtn">COPY</button>
+            <div style="display:flex;gap:4px;">
+              <button class="tiny-btn" id="resyncBtn" title="Snap to room track & time">⟳ SYNC</button>
+              <button class="tiny-btn" id="copyBtn">COPY</button>
+            </div>
           </div>
 
           <div class="mode-row">
@@ -303,6 +363,25 @@
           </div>
 
           <div class="meta" id="nowSyncing">Waiting for track...</div>
+
+          <div class="progress-wrap">
+            <div class="progress-bar" id="progressBar" title="Click to seek (Controllers)">
+              <div class="progress-fill" id="progressFill"></div>
+            </div>
+            <div class="time-row">
+              <span id="curTime">0:00</span>
+              <span id="durTime">0:00</span>
+            </div>
+          </div>
+
+          <div class="controls">
+            <button class="ctrl-btn" id="prevBtn" title="Previous track">⏮</button>
+            <button class="ctrl-btn" id="back10Btn" title="Back 10s">-10s</button>
+            <button class="ctrl-btn primary" id="playPauseBtn" title="Play / Pause">▶</button>
+            <button class="ctrl-btn" id="fwd10Btn" title="Forward 10s">+10s</button>
+            <button class="ctrl-btn" id="nextBtn" title="Next track">⏭</button>
+          </div>
+
           <div class="telemetry">
             <span class="state-tag" id="playStateTag">IDLE</span>
             <span id="driftTag">SYNC: LOCKED</span>
@@ -330,12 +409,46 @@
 
   const $ = (id) => shadow.getElementById(id);
   const dock = $("dock");
+  let lastDuration = 0;
+
+  function fmtTime(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return "0:00";
+    const s = Math.floor(sec);
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${r < 10 ? "0" : ""}${r}`;
+  }
+
+  // FIX: Stop keyboard events inside Shadow DOM inputs from leaking to Spotify / YTM global hotkeys ('r', 'l', 'm', 'space', etc.)
+  ["keydown", "keypress", "keyup"].forEach((evtName) => {
+    shadow.addEventListener(evtName, (e) => {
+      const tag = e.target && e.target.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") {
+        e.stopPropagation();
+      }
+    });
+  });
+
+  // Load saved nickname
+  if (chrome && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get(["jammerNick"], (res) => {
+      if (res && res.jammerNick && !$("nickInput").value) {
+        $("nickInput").value = res.jammerNick;
+      }
+    });
+  }
+
+  // Enter key shortcuts
+  $("codeInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") $("joinBtn").click();
+  });
 
   $("minBtn").addEventListener("click", () => {
     dock.classList.toggle("collapsed");
     $("minBtn").textContent = dock.classList.contains("collapsed") ? "+" : "–";
   });
 
+  // Draggable dock
   let dragging = false, offsetX = 0, offsetY = 0;
   $("dragHandle").addEventListener("mousedown", (e) => {
     if (e.target.id === "minBtn") return;
@@ -353,6 +466,7 @@
   });
   window.addEventListener("mouseup", () => { dragging = false; });
 
+  // Lobby actions
   $("createBtn").addEventListener("click", async () => {
     $("statusText").textContent = "Calibrating clock & creating...";
     try {
@@ -381,11 +495,27 @@
     });
   });
 
+  $("resyncBtn").addEventListener("click", () => sync.forceResync());
+
   $("modeBtn").addEventListener("click", () => {
     const st = sync.getPublicState();
     if (st.role !== "host") return;
-    const next = st.mode === "host" ? "collab" : "host";
-    sync.setMode(next);
+    sync.setMode(st.mode === "host" ? "collab" : "host");
+  });
+
+  // Playback Controls
+  $("prevBtn").addEventListener("click", () => sync.controlPrev());
+  $("back10Btn").addEventListener("click", () => sync.controlNudge(-10));
+  $("playPauseBtn").addEventListener("click", () => sync.controlTogglePlay());
+  $("fwd10Btn").addEventListener("click", () => sync.controlNudge(10));
+  $("nextBtn").addEventListener("click", () => sync.controlNext());
+
+  $("progressBar").addEventListener("click", (e) => {
+    const st = sync.getPublicState();
+    if (!st.isController || !lastDuration) return;
+    const rect = $("progressBar").getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    sync.controlSeek(ratio * lastDuration);
   });
 
   $("leaveBtn").addEventListener("click", () => {
@@ -397,16 +527,30 @@
     $("unavailBox").classList.remove("show");
   });
 
+  function setControlsEnabled(enabled) {
+    ["prevBtn", "back10Btn", "playPauseBtn", "fwd10Btn", "nextBtn"].forEach((id) => {
+      $(id).disabled = !enabled;
+    });
+    $("progressBar").classList.toggle("locked", !enabled);
+  }
+
   sync.onUpdate((event, payload) => {
     if (event === "status") {
       $("statusText").textContent = payload;
       return;
     }
 
-    if (event === "syncMeta") {
+    if (event === "progress") {
+      lastDuration = payload.duration || 0;
+      const pct = lastDuration > 0 ? Math.max(0, Math.min(100, (payload.position / lastDuration) * 100)) : 0;
+      $("progressFill").style.width = `${pct}%`;
+      $("curTime").textContent = fmtTime(payload.position);
+      $("durTime").textContent = fmtTime(lastDuration);
+      $("playPauseBtn").textContent = payload.isPlaying ? "❚❚" : "▶";
       $("playStateTag").textContent = payload.isPlaying ? "▶ PLAYING" : "❚❚ PAUSED";
+
       const absD = Math.abs(payload.drift || 0);
-      $("driftTag").textContent = absD < 0.3 ? "SYNC: LOCKED" : `DRIFT: ${absD.toFixed(1)}s`;
+      $("driftTag").textContent = absD < 0.35 ? "SYNC: LOCKED" : `DRIFT: ${absD.toFixed(1)}s`;
       return;
     }
 
@@ -443,7 +587,6 @@
       $("lobbyView").style.display = inRoom ? "none" : "block";
       $("roomView").style.display = inRoom ? "flex" : "none";
 
-      // Switch dynamic theme based on Controller vs Member vs Idle
       if (!inRoom) {
         dock.setAttribute("data-theme", "idle");
         $("themeLabel").textContent = "LOBBY";
@@ -458,6 +601,7 @@
       }
 
       if (inRoom) {
+        setControlsEnabled(payload.isController);
         $("roomCodeText").textContent = payload.roomCode;
         $("modeBtn").textContent = payload.mode === "collab" ? "COLLAB" : "HOST ONLY";
         $("modeBtn").style.opacity = payload.role === "host" ? "1" : "0.65";
@@ -466,6 +610,7 @@
         if (payload.track && payload.track.title) {
           $("nowSyncing").textContent = `♪ ${payload.track.title} — ${payload.track.artist || ""}`;
           $("playStateTag").textContent = payload.playback?.isPlaying ? "▶ PLAYING" : "❚❚ PAUSED";
+          $("playPauseBtn").textContent = payload.playback?.isPlaying ? "❚❚" : "▶";
         } else {
           $("nowSyncing").textContent = "Waiting for controller to start a song...";
           $("playStateTag").textContent = "IDLE";

@@ -1,14 +1,16 @@
-# Jammer v1.1.0 — Cross-Platform Music Jam & Ad-Blocker (Chromium MV3)
+# Jammer v1.2.0 — Cross-Platform Music Jam & Ad-Blocker (Chromium MV3)
 
-## What's New in v1.1.0
-- **Instant Song-Start & Play/Pause Detection**: Fixed initial snapshot bug where starting the first track after creating a room was ignored; added multi-signal play detection (`mediaSession` + DOM + position progression).
-- **Tight Clock-Synced Timestamps (Anti-Desync)**: Calibrates each PC's clock against Firebase server time (`/.sv: timestamp`), adds monotonic sequence numbers, waits for player readiness before seeking, uses Spotify Web API seek when available, and runs continuous 1.5s drift correction + 8s host anchors.
-- **Role-Based Themes**:
-  - **Controller (Host or Collab)**: Electric Neon-Lime (`#c6ff33`) theme with `★ HOST` / `⚡ CTRL` badge.
-  - **Member (Guest in Host-Only)**: Cyber Cyan (`#00e5ff`) theme with `🎧 LISTENER` badge.
-  - **Lobby (Idle)**: Monochrome Brutalist theme.
+## Fixes in v1.2.0
+1. **No More "Leave site?" Popup**: YouTube Music now switches tracks using internal SPA navigation (`yt-navigate`) with zero page reloads, and `beforeunload` prompts are neutralized during Jammer-triggered transitions.
+2. **Fixed Missing Letters (`r`, `l`, `m`, `space`, etc.) in Inputs**: Shadow DOM keyboard events are now isolated from Spotify and YouTube Music global hotkeys.
+3. **Fixed Intermittent Sync ("Works Sometimes")**:
+   - Fixed the Spotify token race condition (`document_start` vs `document_idle`) with an explicit token handshake + `<script id="session">` fallback + active `device_id` lookup.
+   - Fixed host anchor updates clobbering `updatedBy` and triggering false drift-locks.
+   - Added unfiltered fallback search on YouTube Music when the Songs-only filter misses a remix/video.
+   - Added automatic stale-member cleanup (`45s` timeout + `pagehide` leave).
+4. **Expanded Dock Controls**: Added `⏮ Prev`, `-10s`, `▶/❚❚ Play/Pause`, `+10s`, `⏭ Next`, a clickable live progress scrubber, and a `⟳ SYNC` button for instant manual re-sync.
 
 ## Update Steps
-1. Extract `jammer-ext-v1.1.zip` (overwrite your old `jammer-ext` folder).
-2. Go to `chrome://extensions` and click the **Reload** icon on **Jammer**.
-3. Refresh your Spotify and YouTube Music tabs.
+1. Extract `jammer-ext-v1.2.zip` and replace your old `jammer-ext` folder.
+2. Open `chrome://extensions` and click **Reload** on **Jammer**.
+3. Hard-refresh (`Ctrl + Shift + R`) your Spotify and YouTube Music tabs.
