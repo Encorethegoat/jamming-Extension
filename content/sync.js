@@ -310,8 +310,8 @@ window.JAMMER_SYNC = (() => {
     stopRealtime();
 
     sse = new EventSource(roomUrl(code));
-    sse.addEventListener("put", (e) => handleSseEvent(e));
-    sse.addEventListener("patch", (e) => handleSseEvent(e));
+    sse.addEventListener("put", (e) => handleSseEvent("put", e));
+    sse.addEventListener("patch", (e) => handleSseEvent("patch", e));
     sse.onerror = () => {
       emit("status", "Reconnecting...");
     };
@@ -321,7 +321,12 @@ window.JAMMER_SYNC = (() => {
     anchorTimer = setInterval(broadcastAnchor, cfg.HOST_ANCHOR_MS);
     heartbeatTimer = setInterval(() => {
       if (!roomCode) return;
-      fbRequest(roomUrl(roomCode, `/members/${clientId}/lastSeen`), "PUT", serverNow()).catch(() => {});
+      fbRequest(roomUrl(roomCode, `/members/${clientId}`), "PATCH", {
+        name: nickname,
+        platform: adapter.platform,
+        role: role || "guest",
+        lastSeen: serverNow()
+      }).catch(() => {});
     }, cfg.HEARTBEAT_MS);
 
     uiTickTimer = setInterval(emitProgressTick, 500);
@@ -364,29 +369,51 @@ window.JAMMER_SYNC = (() => {
     });
   }
 
-  function applyPathPatch(target, path, data) {
-    if (path === "/") return data;
+  // FIXED: Properly distinguish Firebase SSE "put" (replace) vs "patch" (merge)!
+  function applySseUpdate(eventType, target, path, data) {
+    if (path === "/") {
+      if (eventType === "patch" && data && typeof data === "object" && !Array.isArray(data)) {
+        const base = target && typeof target === "object" ? JSON.parse(JSON.stringify(target)) : {};
+        for (const [k, v] of Object.entries(data)) {
+          if (v === null) delete base[k];
+          else base[k] = v;
+        }
+        return base;
+      }
+      return data;
+    }
+
     const keys = path.split("/").filter(Boolean);
-    const root = target ? JSON.parse(JSON.stringify(target)) : {};
+    const root = target && typeof target === "object" ? JSON.parse(JSON.stringify(target)) : {};
     let cur = root;
     for (let i = 0; i < keys.length - 1; i++) {
       if (!cur[keys[i]] || typeof cur[keys[i]] !== "object") cur[keys[i]] = {};
       cur = cur[keys[i]];
     }
     const lastKey = keys[keys.length - 1];
-    if (data === null) delete cur[lastKey];
-    else cur[lastKey] = data;
+
+    if (eventType === "patch" && data && typeof data === "object" && !Array.isArray(data)) {
+      if (!cur[lastKey] || typeof cur[lastKey] !== "object") cur[lastKey] = {};
+      for (const [k, v] of Object.entries(data)) {
+        if (v === null) delete cur[lastKey][k];
+        else cur[lastKey][k] = v;
+      }
+    } else if (data === null) {
+      delete cur[lastKey];
+    } else {
+      cur[lastKey] = data;
+    }
     return root;
   }
 
-  function handleSseEvent(e) {
+  function handleSseEvent(eventType, e) {
     try {
       const msg = JSON.parse(e.data);
-      if (msg.path === "/" && msg.data === null) {
+      if (eventType === "put" && msg.path === "/" && msg.data === null) {
         leaveRoom();
         return;
       }
-      roomData = applyPathPatch(roomData, msg.path, msg.data);
+      roomData = applySseUpdate(eventType, roomData, msg.path, msg.data);
       emit("state", getPublicState());
 
       if (msg.path && msg.path.startsWith("/members")) return;
@@ -427,6 +454,10 @@ window.JAMMER_SYNC = (() => {
         timestamp: now
       }
     };
+
+    // Optimistically merge locally so UI updates immediately
+    roomData = applySseUpdate("patch", roomData, "/", payload);
+    emit("state", getPublicState());
 
     try {
       await fbRequest(roomUrl(roomCode), "PATCH", payload);
@@ -702,7 +733,7 @@ window.JAMMER_SYNC = (() => {
     const now = serverNow();
     const out = {};
     for (const [id, m] of Object.entries(raw)) {
-      if (!m) continue;
+      if (!m || typeof m !== "object" || !m.name) continue;
       if (!m.lastSeen || now - m.lastSeen < cfg.MEMBER_STALE_MS || id === clientId) {
         out[id] = m;
       }

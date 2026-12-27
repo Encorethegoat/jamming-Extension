@@ -1,7 +1,41 @@
 window.JAMMER_ADAPTER = (() => {
   function getVideo() {
+    const main = document.querySelector("#movie_player video.html5-main-video");
+    if (main) return main;
     const videos = Array.from(document.querySelectorAll("video"));
     return videos.find((v) => v.readyState > 0 && v.src) || videos.find((v) => v.src) || videos[0] || null;
+  }
+
+  function parseTimeStr(str) {
+    if (!str) return null;
+    const parts = str.trim().split(":").map((n) => parseInt(n, 10));
+    if (parts.some(Number.isNaN)) return null;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return null;
+  }
+
+  function readBarTimes() {
+    // 1. Read "0:19 / 5:24" directly from YouTube Music's player bar
+    const timeInfo = document.querySelector("ytmusic-player-bar .time-info");
+    if (timeInfo && timeInfo.textContent && timeInfo.textContent.includes("/")) {
+      const [posStr, durStr] = timeInfo.textContent.split("/");
+      const pos = parseTimeStr(posStr);
+      const dur = parseTimeStr(durStr);
+      if (pos !== null && dur !== null && dur > 0) {
+        return { pos, dur };
+      }
+    }
+    // 2. Fallback: #progress-bar slider attributes
+    const slider = document.querySelector("ytmusic-player-bar #progress-bar");
+    if (slider) {
+      const pos = parseFloat(slider.getAttribute("value") || slider.value);
+      const dur = parseFloat(slider.getAttribute("aria-valuemax") || slider.max);
+      if (Number.isFinite(pos) && Number.isFinite(dur) && dur > 0) {
+        return { pos, dur };
+      }
+    }
+    return null;
   }
 
   function getVideoId() {
@@ -43,11 +77,28 @@ window.JAMMER_ADAPTER = (() => {
     const artist = (meta && meta.artist) || domArtist;
     if (!title) return null;
 
-    const duration = video && Number.isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration) : 0;
-    const position = video && Number.isFinite(video.currentTime) ? video.currentTime : 0;
-    const isPlaying = video
-      ? (!video.paused && !video.ended && video.readyState >= 2)
-      : (navigator.mediaSession?.playbackState === "playing");
+    const barTimes = readBarTimes();
+    let duration = video && Number.isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration) : 0;
+    let position = video && Number.isFinite(video.currentTime) ? video.currentTime : 0;
+
+    // Ground-truth timeline check: if player bar shows valid time and <video> disagrees by >1.5s, trust the player bar!
+    if (barTimes) {
+      duration = barTimes.dur;
+      if (!video || !Number.isFinite(video.currentTime) || Math.abs(position - barTimes.pos) > 1.5) {
+        position = barTimes.pos;
+      }
+    }
+
+    const playBtn = document.querySelector("ytmusic-player-bar #play-pause-button");
+    const btnTitle = (playBtn?.getAttribute("title") || playBtn?.getAttribute("aria-label") || "").toLowerCase();
+    let isPlaying = false;
+    if (video && video.readyState >= 2) {
+      isPlaying = !video.paused && !video.ended;
+    } else if (btnTitle.includes("pause")) {
+      isPlaying = true;
+    } else if (navigator.mediaSession?.playbackState === "playing") {
+      isPlaying = true;
+    }
 
     return {
       platform: "ytm",
@@ -58,7 +109,7 @@ window.JAMMER_ADAPTER = (() => {
       duration,
       position,
       isPlaying,
-      isReady: Boolean(video && video.readyState >= 2 && duration > 0)
+      isReady: duration > 0 && (Boolean(video && video.readyState >= 2) || Boolean(barTimes))
     };
   }
 
@@ -102,10 +153,15 @@ window.JAMMER_ADAPTER = (() => {
   }
 
   function seekTo(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return;
     const video = getVideo();
-    if (video && Number.isFinite(sec) && sec >= 0) {
-      const maxSec = Number.isFinite(video.duration) && video.duration > 1 ? video.duration - 0.5 : sec;
-      video.currentTime = Math.max(0, Math.min(maxSec, sec));
+    const maxSec = video && Number.isFinite(video.duration) && video.duration > 1 ? video.duration - 0.5 : sec;
+    const clamped = Math.max(0, Math.min(maxSec, sec));
+
+    // Use YouTube's official movie_player.seekTo via MAIN world + direct video fallback
+    window.postMessage({ type: "JAMMER_YTM_SEEK_REQ", sec: clamped }, "*");
+    if (video) {
+      try { video.currentTime = clamped; } catch (_) {}
     }
   }
 

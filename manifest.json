@@ -1,12 +1,23 @@
 {
   "manifest_version": 3,
   "name": "Jammer",
-  "version": "1.4.0",
-  "description": "Cross-platform Spotify & YouTube Music jamming with aesthetic synced lyrical page, 10s autosync, role themes, and always-on ad blocking.",
+  "version": "1.6.2",
+  "description": "Cross-platform Spotify & YouTube Music jamming with Bento Study Mode, Ambient Lyrical Stage, Retro Pixel Heart Clock, and always-on ad blocking.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Toggle Jammer Dock (Alt+J)",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background/service_worker.js"
   },
   "permissions": [
     "declarativeNetRequest",
@@ -17,6 +28,9 @@
     "https://api.spotify.com/*",
     "https://music.youtube.com/*",
     "https://lrclib.net/*",
+    "https://i.scdn.co/*",
+    "https://lh3.googleusercontent.com/*",
+    "https://yt3.ggpht.com/*",
     "https://jammer-4723e-default-rtdb.asia-southeast1.firebasedatabase.app/*"
   ],
   "declarative_net_request": {

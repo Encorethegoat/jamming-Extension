@@ -23,7 +23,7 @@
 
   function killYtmAds() {
     const player = document.querySelector("#movie_player") || document.querySelector(".html5-video-player");
-    const video = document.querySelector("video");
+    const video = document.querySelector("#movie_player video.html5-main-video") || document.querySelector("video");
     if (!player || !video) return;
 
     const isAd = player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting");

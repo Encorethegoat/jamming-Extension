@@ -345,8 +345,8 @@
           <span class="role-pill" id="rolePill">HOST</span>
         </div>
         <div class="hdr-btns">
-          <button class="icon-btn" id="lyricsBtn" title="Open Fullscreen Lyrical Page">♪ LYRICS</button>
-          <button class="icon-btn min-btn" id="minBtn" title="Minimize">–</button>
+          <button class="icon-btn" id="lyricsBtn" title="Open Study Mode & Lyrical Stage (Alt+L)">♪ STUDY</button>
+          <button class="icon-btn min-btn" id="minBtn" title="Hide completely (Click Jammer icon or Alt+J to reopen)">–</button>
         </div>
       </div>
 
@@ -458,9 +458,44 @@
     if (lyrics) lyrics.toggle();
   });
 
+  let dockHidden = false;
+  function setDockHidden(hidden, persist = true) {
+    dockHidden = Boolean(hidden);
+    host.style.display = dockHidden ? "none" : "block";
+    if (persist && chrome && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.set({ jammerDockHidden: dockHidden });
+    }
+  }
+
+  // Restore hidden preference
+  if (chrome && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get(["jammerDockHidden"], (res) => {
+      if (res && res.jammerDockHidden === true) {
+        setDockHidden(true, false);
+      }
+    });
+  }
+
+  // Complete minimize: hides the entire dock with zero pill left on screen
   $("minBtn").addEventListener("click", () => {
-    dock.classList.toggle("collapsed");
-    $("minBtn").textContent = dock.classList.contains("collapsed") ? "+" : "–";
+    setDockHidden(true, true);
+  });
+
+  // Reopen/toggle via Jammer toolbar icon click
+  if (chrome && chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.type === "JAMMER_TOGGLE_DOCK") {
+        setDockHidden(!dockHidden, true);
+      }
+    });
+  }
+
+  // Reopen/toggle via keyboard shortcut Alt + J
+  window.addEventListener("keydown", (e) => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "j") {
+      e.preventDefault();
+      setDockHidden(!dockHidden, true);
+    }
   });
 
   let dragging = false, offsetX = 0, offsetY = 0;
@@ -644,6 +679,7 @@
         const memEl = $("memberList");
         memEl.innerHTML = "";
         Object.values(payload.members || {}).forEach((m) => {
+          if (!m || !m.name) return;
           const isCtrl = m.role === "host" || payload.mode === "collab";
           const chip = document.createElement("span");
           chip.className = `chip ${isCtrl ? "ctrl" : "mem"}`;

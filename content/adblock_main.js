@@ -122,6 +122,17 @@
     window.addEventListener("message", async (event) => {
       if (event.source !== window || !event.data) return;
 
+      // Accurate seek via movie_player API
+      if (event.data.type === "JAMMER_YTM_SEEK_REQ") {
+        try {
+          const mp = document.getElementById("movie_player");
+          if (mp && typeof mp.seekTo === "function") {
+            mp.seekTo(event.data.sec, true);
+          }
+        } catch (_) {}
+        return;
+      }
+
       if (event.data.type === "JAMMER_YTM_PLAY_REQ") {
         const { reqId, videoId } = event.data;
         let ok = false;
