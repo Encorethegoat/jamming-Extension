@@ -171,6 +171,37 @@
         return;
       }
 
+
+      // 3. Live Queue / Album Up Next fetcher via Innertube /youtubei/v1/next
+      if (event.data.type === "JAMMER_YTM_QUEUE_REQ") {
+        const { reqId, videoId, playlistId } = event.data;
+        try {
+          const ytcfg = window.ytcfg;
+          const apiKey = ytcfg && ytcfg.get ? ytcfg.get("INNERTUBE_API_KEY") : null;
+          const context = ytcfg && ytcfg.get ? ytcfg.get("INNERTUBE_CONTEXT") : null;
+          if (!apiKey || !context || (!videoId && !playlistId)) {
+            window.postMessage({ type: "JAMMER_YTM_QUEUE_RES", reqId, items: [] }, "*");
+            return;
+          }
+          const body = { context, enablePersistentPlaylistPanel: true, isAudioOnly: true };
+          if (videoId) body.videoId = videoId;
+          if (playlistId) body.playlistId = playlistId;
+
+          const res = await originalFetch(`/youtubei/v1/next?key=${encodeURIComponent(apiKey)}&prettyPrint=false`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify(body)
+          });
+          const data = await res.json();
+          const items = parseYtmQueueNext(data, videoId);
+          window.postMessage({ type: "JAMMER_YTM_QUEUE_RES", reqId, items }, "*");
+        } catch (err) {
+          window.postMessage({ type: "JAMMER_YTM_QUEUE_RES", reqId, items: [], error: String(err) }, "*");
+        }
+        return;
+      }
+
       if (event.data.type === "JAMMER_YTM_SEARCH_REQ") {
         const { reqId, query } = event.data;
         try {
@@ -224,6 +255,49 @@
       return parseInt(match[1], 10) * 3600 + parseInt(match[2], 10) * 60 + parseInt(match[3], 10);
     }
     return parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
+  }
+
+
+  function parseYtmQueueNext(data, activeVideoId) {
+    const out = [];
+    const seen = new Set();
+
+    function walk(node) {
+      if (!node || typeof node !== "object" || out.length >= 25) return;
+      if (Array.isArray(node)) {
+        for (const x of node) walk(x);
+        return;
+      }
+      if (node.playlistPanelVideoRenderer) {
+        const v = node.playlistPanelVideoRenderer;
+        const vid = v.videoId || v?.navigationEndpoint?.watchEndpoint?.videoId;
+        if (vid && !seen.has(vid)) {
+          seen.add(vid);
+          const title = (v.title?.runs || []).map((r) => r.text).join("").trim();
+          const artistRuns = (v.shortBylineText?.runs || v.longBylineText?.runs || []).map((r) => r.text.trim());
+          const artist = artistRuns.filter((t) => t && t !== "•" && t !== "·")[0] || "";
+          const durText = (v.lengthText?.runs || []).map((r) => r.text).join("").trim();
+          const thumbs = v.thumbnail?.thumbnails || [];
+          const thumb = thumbs.length ? thumbs[thumbs.length - 1].url : "";
+          if (title) {
+            out.push({
+              id: vid,
+              videoId: vid,
+              title,
+              artist,
+              duration: parseDurationStr(durText),
+              thumb,
+              isCurrent: Boolean(v.selected || (activeVideoId && vid === activeVideoId))
+            });
+          }
+        }
+      }
+      for (const k of Object.keys(node)) {
+        walk(node[k]);
+      }
+    }
+    walk(data);
+    return out;
   }
 
   function parseYtmSearch(data) {

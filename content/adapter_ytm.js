@@ -230,6 +230,172 @@ window.JAMMER_ADAPTER = (() => {
     });
   }
 
+
+  let queueDomRefs = new Map();
+  let lastApiQueue = [];
+  let lastApiQueueKey = "";
+  let lastApiQueueAt = 0;
+
+  function getHeaderArtwork() {
+    const img =
+      document.querySelector("ytmusic-responsive-header-renderer img") ||
+      document.querySelector("ytmusic-detail-header-renderer img") ||
+      document.querySelector("ytmusic-player-bar img.image, ytmusic-player-bar img");
+    return (img && img.src) || "";
+  }
+
+  function getPlaylistId() {
+    const params = new URLSearchParams(location.search);
+    if (params.get("list")) return params.get("list");
+    const link = document.querySelector("ytmusic-player-bar a[href*='list=']");
+    if (link) {
+      const m = (link.getAttribute("href") || "").match(/[?&]list=([^&]+)/);
+      if (m) return m[1];
+    }
+    return "";
+  }
+
+  function fetchQueueFromInnertube(videoId, playlistId) {
+    return new Promise((resolve) => {
+      const reqId = `ytmq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const timer = setTimeout(() => {
+        window.removeEventListener("message", onMsg);
+        resolve([]);
+      }, 5000);
+      function onMsg(event) {
+        if (event.source !== window || !event.data || event.data.type !== "JAMMER_YTM_QUEUE_RES") return;
+        if (event.data.reqId !== reqId) return;
+        clearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        resolve(event.data.items || []);
+      }
+      window.addEventListener("message", onMsg);
+      window.postMessage({ type: "JAMMER_YTM_QUEUE_REQ", reqId, videoId, playlistId }, "*");
+    });
+  }
+
+  async function getQueue(force = false) {
+    queueDomRefs.clear();
+    const curState = getState();
+    const fallbackArt = (curState && curState.artwork) || getHeaderArtwork();
+    const curTitleLower = (curState && curState.title ? curState.title : "").toLowerCase();
+
+    // 1. Primary: Open Up Next queue items in DOM (instant & exact)
+    const qItems = Array.from(document.querySelectorAll("ytmusic-player-queue ytmusic-player-queue-item"));
+    if (qItems.length) {
+      let startIdx = qItems.findIndex((el) => el.hasAttribute("selected") || el.getAttribute("play-button-state") === "playing" || el.getAttribute("play-button-state") === "paused");
+      if (startIdx < 0) startIdx = 0;
+      const slice = qItems.slice(Math.max(0, startIdx), Math.max(0, startIdx) + 18);
+      const out = [];
+      slice.forEach((el, idx) => {
+        const title = el.querySelector(".song-title")?.textContent?.trim() || "";
+        const artist = el.querySelector(".byline")?.textContent?.trim() || "";
+        const durText = el.querySelector(".duration")?.textContent?.trim() || "";
+        const img = el.querySelector("img");
+        const isCurrent = el.hasAttribute("selected") || el.getAttribute("play-button-state") === "playing" || el.getAttribute("play-button-state") === "paused";
+        const key = `ytmq_${idx}_${title}`;
+        if (title) {
+          queueDomRefs.set(key, el);
+          out.push({
+            id: key,
+            title,
+            artist: artist.split("•")[0].trim(),
+            duration: parseTimeStr(durText) || 0,
+            thumb: (img && img.src) || fallbackArt,
+            isCurrent
+          });
+        }
+      });
+      if (out.length) return out;
+    }
+
+    // 2. Secondary: Tracks visible on the current Album or Playlist page (instant DOM scrape)
+    const listItems = Array.from(document.querySelectorAll("ytmusic-responsive-list-item-renderer")).slice(0, 20);
+    if (listItems.length) {
+      const out = [];
+      listItems.forEach((el, idx) => {
+        const titleEl =
+          el.querySelector(".title-column .title") ||
+          el.querySelector("yt-formatted-string.title") ||
+          el.querySelector(".flex-columns ytmusic-responsive-list-item-flex-column-renderer:first-child a") ||
+          el.querySelector(".flex-columns ytmusic-responsive-list-item-flex-column-renderer:first-child yt-formatted-string");
+        const title = titleEl ? titleEl.textContent.trim() : "";
+
+        const secCol = el.querySelector(".secondary-flex-columns");
+        let artist = secCol ? secCol.textContent.trim() : "";
+        artist = artist.split("•")[0].replace(/\s+/g, " ").trim();
+
+        const durEl = el.querySelector(".fixed-columns yt-formatted-string, .duration");
+        const durText = durEl ? durEl.textContent.trim() : "";
+
+        const img = el.querySelector("ytmusic-thumbnail-renderer img, img");
+        const link = el.querySelector('a[href*="watch?v="]');
+        const href = link ? link.getAttribute("href") || "" : "";
+        const m = href.match(/[?&]v=([^&]+)/);
+        const key = m ? m[1] : `ytml_${idx}_${title}`;
+
+        const playBtn = el.querySelector("ytmusic-play-button-renderer");
+        const btnState = playBtn ? playBtn.getAttribute("state") : "";
+        const isCurrent =
+          btnState === "playing" ||
+          btnState === "paused" ||
+          Boolean(curTitleLower && title && title.toLowerCase() === curTitleLower);
+
+        if (title) {
+          queueDomRefs.set(key, el);
+          out.push({
+            id: key,
+            videoId: m ? m[1] : "",
+            title,
+            artist,
+            duration: parseTimeStr(durText) || 0,
+            thumb: (img && img.src && !img.src.startsWith("data:")) ? img.src : fallbackArt,
+            isCurrent
+          });
+        }
+      });
+      if (out.length) return out;
+    }
+
+    // 3. Tertiary: Innertube /youtubei/v1/next API (works even when browsing Home/Explore with Up Next collapsed!)
+    const vid = getVideoId();
+    const listId = getPlaylistId();
+    const apiKey = `${vid}::${listId}`;
+    if ((vid || listId) && (force || apiKey !== lastApiQueueKey || Date.now() - lastApiQueueAt > 12000)) {
+      const apiItems = await fetchQueueFromInnertube(vid, listId);
+      if (apiItems.length) {
+        lastApiQueue = apiItems.map((it) => ({ ...it, thumb: it.thumb || fallbackArt }));
+        lastApiQueueKey = apiKey;
+        lastApiQueueAt = Date.now();
+        return lastApiQueue;
+      }
+    }
+    return lastApiQueue;
+  }
+
+  async function playQueueItem(item) {
+    if (!item) return false;
+    const el = queueDomRefs.get(item.id);
+    if (el) {
+      const playBtn =
+        el.querySelector("ytmusic-play-button-renderer") ||
+        el.querySelector(".play-button") ||
+        el.querySelector(".left-items") ||
+        el.querySelector("a.yt-simple-endpoint") ||
+        el.querySelector(".song-title");
+      if (playBtn) {
+        playBtn.click();
+        return true;
+      }
+      el.click();
+      return true;
+    }
+    if (item.videoId) {
+      return playTrack({ id: item.videoId });
+    }
+    return false;
+  }
+
   return {
     platform: "ytm",
     getState,
@@ -240,6 +406,8 @@ window.JAMMER_ADAPTER = (() => {
     prevTrack,
     seekTo,
     searchTrack,
-    playTrack
+    playTrack,
+    getQueue,
+    playQueueItem
   };
 })();

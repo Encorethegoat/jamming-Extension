@@ -262,6 +262,140 @@ window.JAMMER_ADAPTER = (() => {
     return false;
   }
 
+
+  let cachedQueue = [];
+  let lastQueueFetchAt = 0;
+  let spRowRefs = new Map();
+
+  function getPageCoverArt() {
+    const img =
+      document.querySelector('[data-testid="entityTitle"] ~ * img') ||
+      document.querySelector('main img[src*="i.scdn.co"]') ||
+      document.querySelector('[data-testid="cover-art-image"]');
+    return (img && img.src) || "";
+  }
+
+  async function getQueue(force = false) {
+    spRowRefs.clear();
+    const curState = getState();
+    const fallbackArt = (curState && curState.artwork) || getPageCoverArt();
+    const curTitleLower = (curState && curState.title ? curState.title : "").toLowerCase();
+
+    // 1. Primary: Spotify Web API /me/player/queue
+    const now = Date.now();
+    const tok = await ensureToken();
+    if (tok && (force || !cachedQueue.length || now - lastQueueFetchAt > 6000)) {
+      try {
+        const res = await fetch("https://api.spotify.com/v1/me/player/queue", {
+          headers: { Authorization: `Bearer ${tok}` }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const list = [];
+          if (data.currently_playing && data.currently_playing.name) {
+            const c = data.currently_playing;
+            list.push({
+              id: c.id || "",
+              uri: c.uri || "",
+              title: c.name,
+              artist: (c.artists || []).map((a) => a.name).join(", "),
+              duration: Math.round((c.duration_ms || 0) / 1000),
+              thumb: c.album?.images?.length ? c.album.images[c.album.images.length - 1].url : fallbackArt,
+              url: c.id ? `https://open.spotify.com/track/${c.id}` : "",
+              isCurrent: true
+            });
+          }
+          const q = Array.isArray(data.queue) ? data.queue.slice(0, 16) : [];
+          q.forEach((t) => {
+            if (!t || !t.name) return;
+            list.push({
+              id: t.id || "",
+              uri: t.uri || "",
+              title: t.name,
+              artist: (t.artists || []).map((a) => a.name).join(", "),
+              duration: Math.round((t.duration_ms || 0) / 1000),
+              thumb: t.album?.images?.length ? t.album.images[t.album.images.length - 1].url : fallbackArt,
+              url: t.id ? `https://open.spotify.com/track/${t.id}` : "",
+              isCurrent: false
+            });
+          });
+          if (list.length > 1) {
+            cachedQueue = list;
+            lastQueueFetchAt = now;
+            return list;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2. Fallback: Scrape visible Album / Playlist tracklist rows directly from DOM
+    const rows = Array.from(document.querySelectorAll('[data-testid="tracklist-row"]')).slice(0, 20);
+    if (rows.length) {
+      const scraped = [];
+      rows.forEach((row, i) => {
+        const linkEl = row.querySelector('a[data-testid="internal-track-link"], a[href*="/track/"]');
+        const titleEl =
+          (linkEl && (linkEl.querySelector("div") || linkEl)) ||
+          row.querySelector('[data-testid="internal-track-link"]') ||
+          row.querySelector('[dir="auto"]');
+        const title = titleEl ? titleEl.textContent.trim() : "";
+        if (!title) return;
+
+        const href = linkEl ? linkEl.getAttribute("href") || "" : "";
+        const m = href.match(/\/track\/([a-zA-Z0-9]+)/);
+        const id = m ? m[1] : `spdom_${i}_${title}`;
+        const img = row.querySelector("img");
+        const artistEls = Array.from(row.querySelectorAll('a[href*="/artist/"]'));
+        const artist = artistEls.map((a) => a.textContent.trim()).join(", ");
+
+        // Find duration text matching M:SS
+        let dur = 0;
+        const textNodes = Array.from(row.querySelectorAll("div, span"));
+        for (let k = textNodes.length - 1; k >= 0; k--) {
+          const txt = textNodes[k].textContent.trim();
+          if (/^\d{1,2}:\d{2}$/.test(txt)) {
+            dur = parseTime(txt);
+            break;
+          }
+        }
+
+        spRowRefs.set(id, row);
+        scraped.push({
+          id,
+          uri: m ? `spotify:track:${m[1]}` : "",
+          title,
+          artist,
+          duration: dur,
+          thumb: (img && img.src) || fallbackArt,
+          url: m ? `https://open.spotify.com/track/${m[1]}` : "",
+          isCurrent: Boolean(curTitleLower && title.toLowerCase() === curTitleLower)
+        });
+      });
+      if (scraped.length) {
+        cachedQueue = scraped;
+        lastQueueFetchAt = now;
+        return scraped;
+      }
+    }
+    return cachedQueue;
+  }
+
+  async function playQueueItem(item) {
+    if (!item) return false;
+    // Prefer clicking the row's Play button directly (works on both Spotify Free & Premium without reload!)
+    const row = spRowRefs.get(item.id);
+    if (row) {
+      const btn = row.querySelector('button[aria-label*="Play"], button[data-testid="play-button"]');
+      if (btn) {
+        btn.click();
+        return true;
+      }
+      row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+      return true;
+    }
+    return playTrack(item);
+  }
+
   return {
     platform: "spotify",
     getState,
@@ -272,6 +406,8 @@ window.JAMMER_ADAPTER = (() => {
     prevTrack,
     seekTo,
     searchTrack,
-    playTrack
+    playTrack,
+    getQueue,
+    playQueueItem
   };
 })();

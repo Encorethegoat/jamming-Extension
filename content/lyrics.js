@@ -3,7 +3,7 @@ window.JAMMER_LYRICS = (() => {
   const sync = window.JAMMER_SYNC;
 
   let isOpen = false;
-  let currentTheme = "study"; // study | ambient
+  let currentTheme = "study"; // study | ambient | deck
   let currentFont = "spotify"; // spotify | mono | editorial | condensed
   let currentTrackKey = "";
   let currentArtUrl = "";
@@ -48,7 +48,7 @@ window.JAMMER_LYRICS = (() => {
 
   if (chrome && chrome.storage && chrome.storage.local) {
     chrome.storage.local.get(["jammerLyricsTheme", "jammerLyricsFont", "jammerStudyTasks"], (res) => {
-      if (res && (res.jammerLyricsTheme === "study" || res.jammerLyricsTheme === "ambient")) currentTheme = res.jammerLyricsTheme;
+      if (res && ["study", "ambient", "deck"].includes(res.jammerLyricsTheme)) currentTheme = res.jammerLyricsTheme;
       if (res && res.jammerLyricsFont) currentFont = res.jammerLyricsFont;
       if (res && Array.isArray(res.jammerStudyTasks) && res.jammerStudyTasks.length) {
         studyTasks = res.jammerStudyTasks;
@@ -150,6 +150,539 @@ window.JAMMER_LYRICS = (() => {
         --muted-text: rgba(255, 255, 255, 0.62);
         --pill-border: rgba(255, 255, 255, 0.35);
         --bar-bg: rgba(255, 255, 255, 0.28);
+      }
+
+
+      /* ========== THEME 3: DECK (Diagonal Split Turntable + Live Queue + Album-Synced Palette) ========== */
+      .stage[data-theme="deck"] {
+        background: rgb(var(--dark));
+        color: #f4f4f7;
+        --accent: rgb(var(--vib));
+        --muted-text: rgba(255, 255, 255, 0.52);
+        --pill-border: rgba(255, 255, 255, 0.25);
+      }
+      .deck-shell {
+        display: none;
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .stage[data-theme="deck"] .deck-shell {
+        display: flex;
+      }
+      .stage[data-theme="deck"] .study-shell,
+      .stage[data-theme="deck"] .classic-view {
+        display: none !important;
+      }
+
+      /* Diagonal Split Backdrop (Left: Deep Album-Tinted Dark, Right: Album-Tinted Cream/Paper) */
+      .deck-bg-left {
+        position: absolute;
+        inset: 0;
+        background:
+          radial-gradient(circle at 18% 24%, rgba(var(--dom), 0.28) 0%, transparent 55%),
+          rgb(var(--dark));
+        z-index: 0;
+      }
+      .deck-bg-right {
+        position: absolute;
+        inset: 0;
+        background:
+          radial-gradient(circle at 82% 20%, rgba(var(--vib), 0.16) 0%, transparent 52%),
+          rgb(var(--light));
+        clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%);
+        z-index: 1;
+        transition: background 0.55s ease;
+      }
+
+      /* Deck Top Bar */
+      .deck-topbar {
+        position: relative;
+        z-index: 6;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 18px 30px;
+      }
+      .deck-logo {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-family: var(--font-display);
+        font-size: 15px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        color: #ffffff;
+      }
+      .deck-logo-mark {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        background: #ffffff;
+        color: #0b0b0e;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        font-weight: 900;
+      }
+      .deck-nav-pills {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .deck-pill {
+        background: rgba(12, 12, 16, 0.72);
+        color: #ffffff;
+        border: 1.5px solid rgba(255, 255, 255, 0.22);
+        padding: 6px 12px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        cursor: pointer;
+        text-transform: uppercase;
+        font-family: inherit;
+      }
+      .deck-pill.active, .deck-pill:hover {
+        background: rgb(var(--vib));
+        color: var(--on-vib);
+        border-color: rgb(var(--vib));
+      }
+
+      /* Deck Main 3-Column Stage: Queue (Left) | Turntable (Center) | Album + Lyrics (Right) */
+      .deck-stage {
+        position: relative;
+        z-index: 4;
+        flex: 1;
+        display: grid;
+        grid-template-columns: 1.05fr 1.1fr 1fr;
+        align-items: center;
+        padding: 0 36px;
+        gap: 18px;
+        min-height: 0;
+      }
+
+      /* LEFT COLUMN: "A side" Queue List */
+      .deck-queue-col {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        max-height: 68vh;
+        justify-content: center;
+        position: relative;
+        min-width: 0;
+      }
+      .deck-queue-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 6px;
+      }
+      .deck-queue-sub {
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: rgba(255, 255, 255, 0.55);
+      }
+      .deck-queue-refresh {
+        background: rgba(255,255,255,0.08);
+        color: #e4e4ec;
+        border: 1px solid rgba(255,255,255,0.14);
+        border-radius: 999px;
+        padding: 3px 9px;
+        font-size: 10px;
+        font-weight: 700;
+        cursor: pointer;
+        font-family: inherit;
+      }
+      .deck-queue-refresh:hover {
+        border-color: rgb(var(--vib));
+        color: rgb(var(--vib));
+      }
+      .deck-watermark {
+        font-family: var(--font-display);
+        font-size: 62px;
+        font-weight: 900;
+        letter-spacing: -0.04em;
+        line-height: 0.92;
+        color: rgba(255, 255, 255, 0.08);
+        margin-bottom: -14px;
+        user-select: none;
+        pointer-events: none;
+      }
+      .deck-queue-list {
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 4px 8px 0;
+        max-height: 52vh;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(var(--vib), 0.45) transparent;
+      }
+      .deck-queue-list::-webkit-scrollbar { width: 4px; }
+      .deck-queue-list::-webkit-scrollbar-thumb { background: rgba(var(--vib), 0.45); border-radius: 4px; }
+
+      .dq-item {
+        display: grid;
+        grid-template-columns: 24px 40px 14px 1fr auto;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid transparent;
+        cursor: pointer;
+        transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+      }
+      .dq-item:hover {
+        background: rgba(255, 255, 255, 0.08);
+        transform: translateX(3px);
+      }
+      .dq-item.current {
+        background: rgba(var(--vib), 0.16);
+        border-color: rgba(var(--vib), 0.45);
+      }
+      .dq-num {
+        font-size: 11px;
+        font-weight: 800;
+        color: rgba(255, 255, 255, 0.48);
+        font-family: "JetBrains Mono", monospace;
+      }
+      .dq-item.current .dq-num { color: rgb(var(--vib)); }
+      .dq-thumb {
+        width: 40px;
+        height: 40px;
+        border-radius: 6px;
+        object-fit: cover;
+        background: #1c1c24;
+      }
+      .dq-tri {
+        font-size: 10px;
+        color: rgba(255, 255, 255, 0.35);
+      }
+      .dq-item.current .dq-tri { color: rgb(var(--vib)); }
+      .dq-info { min-width: 0; }
+      .dq-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: #ffffff;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .dq-artist {
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.5);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .dq-dur {
+        font-size: 11px;
+        font-weight: 700;
+        color: rgba(255, 255, 255, 0.55);
+        font-family: "JetBrains Mono", monospace;
+      }
+      .dq-item.current .dq-dur { color: #ffffff; }
+
+      /* CENTER COLUMN: Realistic Turntable Vinyl + Tonearm */
+      .deck-turntable-col {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+      }
+      .tt-platter {
+        position: relative;
+        width: min(410px, 34vw);
+        height: min(410px, 34vw);
+        border-radius: 50%;
+        background:
+          radial-gradient(circle at center, rgba(255,255,255,0.06) 0%, transparent 45%),
+          repeating-radial-gradient(circle at center, #0e0f12 0px, #0e0f12 2px, #1c1e24 3px, #0e0f12 5px);
+        box-shadow:
+          0 32px 80px rgba(0, 0, 0, 0.65),
+          0 0 0 10px #0a0a0d,
+          0 0 54px rgba(var(--dom), 0.34);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .tt-disc {
+        width: 100%;
+        height: 100%;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+        background:
+          conic-gradient(from 45deg, transparent 0deg, rgba(255,255,255,0.07) 25deg, transparent 60deg, transparent 180deg, rgba(255,255,255,0.07) 210deg, transparent 250deg);
+        animation: ttSpin 14s linear infinite;
+        animation-play-state: paused;
+      }
+      .tt-disc.spinning { animation-play-state: running; }
+      @keyframes ttSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+      .tt-label {
+        width: 36%;
+        height: 36%;
+        border-radius: 50%;
+        border: 5px solid #09090c;
+        overflow: hidden;
+        position: relative;
+        background: rgb(var(--dom));
+        box-shadow: 0 0 0 2px rgba(var(--vib), 0.45);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .tt-label img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .tt-spindle {
+        position: absolute;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #d8dce4;
+        border: 3px solid #14151a;
+        z-index: 3;
+      }
+
+      /* Metallic Tonearm */
+      .tt-arm {
+        position: absolute;
+        top: -28px;
+        right: 16px;
+        width: 140px;
+        height: 210px;
+        transform-origin: 112px 24px;
+        transform: rotate(-18deg);
+        transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+        pointer-events: none;
+        z-index: 5;
+      }
+      .tt-arm.engaged {
+        transform: rotate(10deg);
+      }
+
+      /* RIGHT COLUMN: Album Cover Showcase + Editorial Track Details + Live Lyrics */
+      .deck-info-col {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        color: rgb(var(--dark));
+        padding-left: 14px;
+        min-width: 0;
+        max-height: 68vh;
+      }
+      .deck-covers-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        overflow: hidden;
+      }
+      .deck-main-art {
+        width: 138px;
+        height: 138px;
+        border-radius: 10px;
+        object-fit: cover;
+        box-shadow: 0 14px 32px rgba(0, 0, 0, 0.25);
+        border: 2px solid rgba(var(--dark), 0.12);
+        flex-shrink: 0;
+        background: rgba(var(--dom), 0.2);
+      }
+      .deck-next-art {
+        width: 112px;
+        height: 112px;
+        border-radius: 10px;
+        object-fit: cover;
+        opacity: 0.42;
+        filter: saturate(0.75);
+        flex-shrink: 0;
+        background: rgba(var(--dark), 0.1);
+      }
+      .deck-artist-label {
+        font-size: 13px;
+        font-weight: 700;
+        color: rgba(var(--dark), 0.65);
+      }
+      .deck-track-title {
+        font-family: var(--font-display);
+        font-size: 26px;
+        font-weight: 900;
+        letter-spacing: -0.03em;
+        line-height: 1.12;
+        color: rgb(var(--dark));
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .deck-lyrics-box {
+        flex: 1;
+        overflow-y: auto;
+        max-height: 22vh;
+        padding-right: 6px;
+        border-left: 3px solid rgb(var(--dom));
+        padding-left: 12px;
+        scrollbar-width: none;
+      }
+      .deck-lyrics-box::-webkit-scrollbar { display: none; }
+      .d-line {
+        font-family: var(--font-display);
+        font-size: 15px;
+        font-weight: 700;
+        line-height: 1.38;
+        margin-bottom: 8px;
+        color: rgba(var(--dark), 0.45);
+        cursor: pointer;
+        transition: color 0.15s ease;
+      }
+      .d-line:hover { color: rgba(var(--dark), 0.85); }
+      .d-line.active {
+        color: rgb(var(--dark));
+        font-weight: 900;
+      }
+      .deck-action-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-top: 2px;
+      }
+      .deck-cta {
+        background: #ffffff;
+        color: rgb(var(--dark));
+        border: 1.5px solid rgba(var(--dark), 0.14);
+        border-radius: 999px;
+        padding: 9px 20px;
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
+        font-family: inherit;
+      }
+      .deck-cta:hover {
+        background: rgb(var(--dom));
+        color: var(--on-dom);
+        border-color: rgb(var(--dom));
+      }
+      .deck-link-btn {
+        background: transparent;
+        border: none;
+        color: rgb(var(--dark));
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+        text-decoration: underline;
+        font-family: inherit;
+      }
+
+      /* BOTTOM SPECTRUM WAVEFORM BAR (Diagonal Cut matching image_7ba836.jpg) */
+      .deck-bottombar {
+        position: relative;
+        z-index: 6;
+        height: 76px;
+        display: flex;
+        align-items: stretch;
+        justify-content: space-between;
+      }
+      .deck-back-wedge {
+        width: 96px;
+        background: #ffffff;
+        color: #0b0b0e;
+        border: none;
+        clip-path: polygon(0 0, 100% 0, 78% 100%, 0 100%);
+        font-size: 22px;
+        font-weight: 900;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding-right: 14px;
+      }
+      .deck-back-wedge:hover {
+        background: rgb(var(--vib));
+        color: var(--on-vib);
+      }
+      .deck-wave-dock {
+        flex: 1;
+        max-width: 56%;
+        margin-left: -18px;
+        background: #14151a;
+        clip-path: polygon(22px 0, 100% 0, calc(100% - 22px) 100%, 0 100%);
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 0 36px;
+      }
+      .deck-mini-ctrl {
+        background: transparent;
+        border: none;
+        color: #ffffff;
+        font-size: 15px;
+        cursor: pointer;
+        font-weight: 800;
+      }
+      .deck-mini-ctrl.accent { color: rgb(var(--vib)); }
+      .deck-time {
+        font-size: 11px;
+        font-weight: 800;
+        color: rgba(255, 255, 255, 0.72);
+        font-family: "JetBrains Mono", monospace;
+        min-width: 34px;
+      }
+      .deck-spectrum {
+        flex: 1;
+        height: 46px;
+        display: flex;
+        align-items: flex-end;
+        gap: 3px;
+        cursor: pointer;
+      }
+      .ds-bar {
+        flex: 1;
+        background: rgba(255, 255, 255, 0.16);
+        border-radius: 2px 2px 0 0;
+        transition: background 0.12s ease;
+      }
+      .ds-bar.played {
+        background: rgb(var(--vib));
+      }
+      .deck-power-wedge {
+        width: 116px;
+        background: #0d0e12;
+        clip-path: polygon(24px 0, 100% 0, 100% 100%, 0 100%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding-left: 14px;
+      }
+      .deck-power-btn {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 35% 35%, #23252d, #090a0d);
+        border: 2px solid #2b2d36;
+        color: rgba(255, 255, 255, 0.45);
+        font-size: 11px;
+        font-weight: 900;
+        cursor: pointer;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+      }
+      .deck-power-btn.on {
+        color: rgb(var(--vib));
+        border-color: rgba(var(--vib), 0.7);
+        box-shadow: 0 0 18px rgba(var(--vib), 0.45);
       }
 
       /* Toggle between Study Bento Grid and Classic Lyric Views */
@@ -928,6 +1461,7 @@ window.JAMMER_LYRICS = (() => {
             <button class="rail-btn active" data-set-theme="study" title="Study Grid">STD</button>
             <div class="rail-sep"></div>
             <button class="rail-btn" data-set-theme="ambient" title="Ambient Split">AMB</button>
+            <button class="rail-btn" data-set-theme="deck" title="Turntable Queue Deck">DCK</button>
             <div class="rail-sep"></div>
             <button class="rail-btn" id="railFontBtn" title="Switch Font Style">Aa</button>
           </div>
@@ -1063,6 +1597,95 @@ window.JAMMER_LYRICS = (() => {
         </div>
       </div>
 
+
+      <!-- ==================== TURNTABLE QUEUE DECK VIEW (Album-Synced) ==================== -->
+      <div class="deck-shell">
+        <div class="deck-bg-left"></div>
+        <div class="deck-bg-right"></div>
+
+        <div class="deck-topbar">
+          <div class="deck-logo">
+            <span class="deck-logo-mark">◎</span>
+            <span>jammer · deck</span>
+          </div>
+          <div class="deck-nav-pills">
+            <button class="deck-pill" data-set-theme="study">Study</button>
+            <button class="deck-pill" data-set-theme="ambient">Ambient</button>
+            <button class="deck-pill active" data-set-theme="deck">Deck</button>
+            <button class="deck-pill" id="deckFontBtn" title="Switch Font">Aa</button>
+            <button class="deck-pill" id="deckCloseBtn" title="Close (Esc)">✕</button>
+          </div>
+        </div>
+
+        <div class="deck-stage">
+          <!-- Left: "A side" Clickable Queue -->
+          <div class="deck-queue-col">
+            <div class="deck-queue-meta">
+              <span class="deck-queue-sub" id="deckQueueMeta">UP NEXT · QUEUE</span>
+              <button class="deck-queue-refresh" id="deckQueueRefreshBtn">⟳ Refresh</button>
+            </div>
+            <div class="deck-watermark">A side</div>
+            <div class="deck-queue-list" id="deckQueueList">
+              <div class="empty-state">Loading queue...</div>
+            </div>
+          </div>
+
+          <!-- Center: Spinning Turntable Vinyl + Tonearm -->
+          <div class="deck-turntable-col">
+            <div class="tt-platter">
+              <div class="tt-disc" id="ttDisc">
+                <div class="tt-label">
+                  <img id="ttLabelImg" alt="" />
+                  <div class="tt-spindle"></div>
+                </div>
+              </div>
+              <svg class="tt-arm" id="ttArm" viewBox="0 0 140 210" fill="none">
+                <circle cx="112" cy="24" r="18" fill="#23252c" stroke="#8a909e" stroke-width="3"/>
+                <circle cx="112" cy="24" r="7" fill="#d4d8e2"/>
+                <path d="M112 24 L98 118 L54 166" stroke="#c8ceda" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M112 24 L98 118 L54 166" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.65"/>
+                <rect x="34" y="156" width="28" height="16" rx="3" transform="rotate(-42 48 164)" fill="#181a20" stroke="#9aa0ae" stroke-width="2"/>
+              </svg>
+            </div>
+          </div>
+
+          <!-- Right: Album Showcase + Editorial Track Info + Live Lyrics -->
+          <div class="deck-info-col">
+            <div class="deck-covers-row">
+              <img class="deck-main-art" id="deckMainArt" alt="" />
+              <img class="deck-next-art" id="deckNextArt1" alt="" style="display:none;" />
+              <img class="deck-next-art" id="deckNextArt2" alt="" style="display:none;" />
+            </div>
+            <div>
+              <div class="deck-artist-label" id="deckArtist">Play a song</div>
+              <div class="deck-track-title" id="deckTitle">No track playing</div>
+            </div>
+            <div class="deck-lyrics-box" id="deckLyricsScroll">
+              <div class="d-line">Live synced lyrics will appear here.</div>
+            </div>
+            <div class="deck-action-row">
+              <button class="deck-cta" id="deckNextTrackBtn">Play Next ⏭</button>
+              <button class="deck-link-btn" id="deckSyncBtn">Sync Jam Room</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Diagonal Spectrum Bar -->
+        <div class="deck-bottombar">
+          <button class="deck-back-wedge" id="deckBackBtn" title="Close (Esc)">←</button>
+          <div class="deck-wave-dock">
+            <button class="deck-mini-ctrl" id="deckPrevBtn" title="Previous">⏮</button>
+            <button class="deck-mini-ctrl accent" id="deckPlayBtn" title="Play / Pause">▶</button>
+            <span class="deck-time" id="deckCurTime">0:00</span>
+            <div class="deck-spectrum" id="deckSpectrum" title="Click to seek"></div>
+            <span class="deck-time" id="deckDurTime">0:00</span>
+          </div>
+          <div class="deck-power-wedge">
+            <button class="deck-power-btn" id="deckPowerBtn" title="Toggle Playback">Off</button>
+          </div>
+        </div>
+      </div>
+
       <!-- ==================== CLASSIC LYRICAL VIEWS (AMBIENT / DOODLE / VINYL / POSTER / WARM) ==================== -->
       <div class="classic-view">
         <div class="topbar">
@@ -1077,6 +1700,7 @@ window.JAMMER_LYRICS = (() => {
           <div class="top-actions">
             <button class="theme-pill" data-set-theme="study">Study</button>
             <button class="theme-pill" data-set-theme="ambient">Ambient</button>
+            <button class="theme-pill" data-set-theme="deck">Deck</button>
             <button class="theme-pill" id="classicFontBtn" title="Switch Font">Aa</button>
             <button class="close-btn" id="closeBtn" title="Close (Esc)">✕</button>
           </div>
@@ -1166,6 +1790,7 @@ window.JAMMER_LYRICS = (() => {
     const fontLabel = currentFont.toUpperCase();
     $("fontBadge").textContent = `FONT: ${fontLabel} · SESSIONS: ${sessionsDone}`;
     $("classicFontBtn").textContent = `Aa · ${fontLabel.slice(0, 3)}`;
+    if ($("deckFontBtn")) $("deckFontBtn").textContent = `Aa · ${fontLabel.slice(0, 3)}`;
   }
   applyStageAttrs();
 
@@ -1174,6 +1799,7 @@ window.JAMMER_LYRICS = (() => {
     btn.addEventListener("click", () => {
       currentTheme = btn.getAttribute("data-set-theme");
       applyStageAttrs();
+      if (currentTheme === "deck") refreshDeckQueue(true);
       if (chrome && chrome.storage && chrome.storage.local) {
         chrome.storage.local.set({ jammerLyricsTheme: currentTheme });
       }
@@ -1211,6 +1837,94 @@ window.JAMMER_LYRICS = (() => {
   bindScrub($("lScrubBar"));
   bindScrub($("ambScrubBar"));
   bindScrub($("studyWaveform"));
+
+  // Build Deck Spectrum Bars (48 bars)
+  const deckSpecEl = $("deckSpectrum");
+  const DECK_SPEC_HEIGHTS = [
+    18, 34, 58, 42, 78, 92, 46, 30, 66, 84, 52, 26, 40, 74, 88, 60,
+    32, 48, 96, 68, 44, 24, 54, 72, 86, 50, 36, 64, 90, 56, 28, 46,
+    76, 62, 38, 82, 94, 48, 32, 60, 70, 44, 26, 52, 68, 36, 22, 16
+  ];
+  DECK_SPEC_HEIGHTS.forEach((h) => {
+    const b = document.createElement("div");
+    b.className = "ds-bar";
+    b.style.height = `${h}%`;
+    deckSpecEl.appendChild(b);
+  });
+
+  $("deckFontBtn").addEventListener("click", cycleFont);
+  $("deckCloseBtn").addEventListener("click", close);
+  $("deckBackBtn").addEventListener("click", close);
+  $("deckPrevBtn").addEventListener("click", () => sync.controlPrev());
+  $("deckPlayBtn").addEventListener("click", () => sync.controlTogglePlay());
+  $("deckPowerBtn").addEventListener("click", () => sync.controlTogglePlay());
+  $("deckNextTrackBtn").addEventListener("click", () => sync.controlNext());
+  $("deckSyncBtn").addEventListener("click", () => sync.forceResync());
+  bindScrub($("deckSpectrum"));
+
+  let lastQueueRenderKey = "";
+  let lastQueueCheckAt = 0;
+
+  async function refreshDeckQueue(force = false) {
+    if (!adapter.getQueue) return;
+    const now = Date.now();
+    if (!force && now - lastQueueCheckAt < 3500) return;
+    lastQueueCheckAt = now;
+
+    try {
+      const items = await adapter.getQueue(force);
+      const listEl = $("deckQueueList");
+      if (!items || !items.length) {
+        if (!lastQueueRenderKey) {
+          listEl.innerHTML = '<div class="empty-state">Play a playlist or open Up Next to view your queue.</div>';
+        }
+        return;
+      }
+
+      const key = items.map((x) => `${x.id}:${x.isCurrent ? 1 : 0}`).join("|");
+      if (!force && key === lastQueueRenderKey) return;
+      lastQueueRenderKey = key;
+
+      $("deckQueueMeta").textContent = `UP NEXT · ${items.length} TRACKS`;
+      listEl.innerHTML = "";
+
+      // Update peeking next album covers on the right
+      const upcoming = items.filter((x) => !x.isCurrent && x.thumb);
+      const next1 = $("deckNextArt1");
+      const next2 = $("deckNextArt2");
+      if (upcoming[0]) { next1.src = upcoming[0].thumb; next1.style.display = "block"; }
+      else { next1.style.display = "none"; }
+      if (upcoming[1]) { next2.src = upcoming[1].thumb; next2.style.display = "block"; }
+      else { next2.style.display = "none"; }
+
+      items.forEach((item, idx) => {
+        const row = document.createElement("div");
+        row.className = "dq-item" + (item.isCurrent ? " current" : "");
+        row.innerHTML = `
+          <span class="dq-num">${pad2(idx + 1)}</span>
+          <img class="dq-thumb" src="${item.thumb || ""}" alt="" />
+          <span class="dq-tri">▶</span>
+          <div class="dq-info">
+            <div class="dq-title"></div>
+            <div class="dq-artist"></div>
+          </div>
+          <span class="dq-dur">${item.duration ? fmtTime(item.duration) : ""}</span>
+        `;
+        row.querySelector(".dq-title").textContent = item.title;
+        row.querySelector(".dq-artist").textContent = item.artist || "";
+        row.addEventListener("click", async () => {
+          if (adapter.playQueueItem) {
+            await adapter.playQueueItem(item);
+            setTimeout(() => refreshDeckQueue(true), 1200);
+          }
+        });
+        listEl.appendChild(row);
+      });
+    } catch (_) {}
+  }
+
+  $("deckQueueRefreshBtn").addEventListener("click", () => refreshDeckQueue(true));
+
 
   // ========== RETRO PIXEL HEART CLOCK & POMODORO (5x7 Crisp Pixel SVG Matrix) ==========
   const PIXEL_FONT = {
@@ -1711,6 +2425,7 @@ window.JAMMER_LYRICS = (() => {
     $("studyLyricsStatus").textContent = "LOADING...";
     renderIntoContainer($("lyricsScroll"), "line", [], false, `Searching lyrics for "${state.title}"...`);
     renderIntoContainer($("studyLyricsScroll"), "s-line", [], false, `Searching lyrics for "${state.title}"...`);
+    renderIntoContainer($("deckLyricsScroll"), "d-line", [], false, `Searching lyrics for "${state.title}"...`);
 
     const data = await fetchLyrics(state);
     if (`${state.title}::${state.artist}` !== currentTrackKey) return;
@@ -1721,6 +2436,7 @@ window.JAMMER_LYRICS = (() => {
 
     renderIntoContainer($("lyricsScroll"), "line", parsedLines, isSynced, `Couldn't find lyrics for "${state.title}".`);
     renderIntoContainer($("studyLyricsScroll"), "s-line", parsedLines, isSynced, `Couldn't find lyrics for "${state.title}".`);
+    renderIntoContainer($("deckLyricsScroll"), "d-line", parsedLines, isSynced, `Couldn't find lyrics for "${state.title}".`);
   }
 
   function tick() {
@@ -1741,6 +2457,11 @@ window.JAMMER_LYRICS = (() => {
       $("studyTitle").textContent = "No track playing";
       $("studyArtist").textContent = "Play a track to sync";
       $("studyPlayBadge").textContent = "● IDLE";
+      $("ttDisc").classList.remove("spinning");
+      $("ttArm").classList.remove("engaged");
+      $("deckPowerBtn").classList.remove("on");
+      $("deckPowerBtn").textContent = "Off";
+      if (currentTheme === "deck") refreshDeckQueue(false);
       return;
     }
 
@@ -1756,9 +2477,16 @@ window.JAMMER_LYRICS = (() => {
     $("lPlayBtn").textContent = playSymbol;
     $("ambPlayBtn").textContent = playSymbol;
     $("sPlayBtn").textContent = playSymbol;
+    $("deckPlayBtn").textContent = playSymbol;
+    $("deckTitle").textContent = state.title;
+    $("deckArtist").textContent = state.artist || "";
+    $("ttDisc").classList.toggle("spinning", Boolean(state.isPlaying));
+    $("ttArm").classList.toggle("engaged", Boolean(state.isPlaying));
+    $("deckPowerBtn").classList.toggle("on", Boolean(state.isPlaying));
+    $("deckPowerBtn").textContent = state.isPlaying ? "On" : "Off";
 
     if (state.artwork) {
-      ["coverMini", "ambientArt", "studyCover"].forEach((id) => {
+      ["coverMini", "ambientArt", "studyCover", "ttLabelImg", "deckMainArt"].forEach((id) => {
         if ($(id).src !== state.artwork) $(id).src = state.artwork;
       });
       syncThemeToArtwork(state.artwork);
@@ -1776,6 +2504,12 @@ window.JAMMER_LYRICS = (() => {
     const rem = Math.max(0, lastDuration - state.position);
     $("ambRemTime").textContent = `-${fmtTime(rem)}`;
     $("studyRemTime").textContent = `-${fmtTime(rem)}`;
+    $("deckCurTime").textContent = fmtTime(state.position);
+    $("deckDurTime").textContent = fmtTime(lastDuration);
+    const dBars = deckSpecEl.children;
+    const dPlayed = Math.round(ratio * dBars.length);
+    for (let i = 0; i < dBars.length; i++) { dBars[i].classList.toggle("played", i < dPlayed); }
+    if (currentTheme === "deck") refreshDeckQueue(false);
 
     // Update waveform bars
     const bars = waveEl.children;
@@ -1788,6 +2522,7 @@ window.JAMMER_LYRICS = (() => {
     if (key !== currentTrackKey) {
       currentTrackKey = key;
       loadTrackLyrics(state);
+      if (currentTheme === "deck") refreshDeckQueue(true);
       return;
     }
 
@@ -1814,6 +2549,7 @@ window.JAMMER_LYRICS = (() => {
         };
         updateActive($("lyricsScroll"), "line");
         updateActive($("studyLyricsScroll"), "s-line");
+        updateActive($("deckLyricsScroll"), "d-line");
         activeIndex = idx;
       }
     }
@@ -1825,6 +2561,7 @@ window.JAMMER_LYRICS = (() => {
     applyStageAttrs();
     updateCapsulaClock();
     tick();
+    if (currentTheme === "deck") refreshDeckQueue(true);
     if (!tickTimer) tickTimer = setInterval(tick, 280);
     if (!clockTimer) clockTimer = setInterval(updateCapsulaClock, 1000);
   }
