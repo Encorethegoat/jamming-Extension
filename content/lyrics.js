@@ -2276,6 +2276,8 @@ window.JAMMER_LYRICS = (() => {
     stage.style.setProperty("--on-dom", pal.onDom);
     stage.style.setProperty("--on-vib", pal.onVib);
     applyHeartColors();
+    window.__JAMMER_PALETTE = pal;
+    window.dispatchEvent(new CustomEvent("jammer-palette", { detail: pal }));
   }
 
   function loadImg(src, useCors) {
@@ -2577,6 +2579,17 @@ window.JAMMER_LYRICS = (() => {
     if (isOpen) close();
     else open();
   }
+
+
+  // Keep album palette synced globally (for the Jammer floating widget) even when Stage is closed
+  setInterval(() => {
+    try {
+      const st = adapter.getState();
+      if (st && st.artwork && st.artwork !== currentArtUrl) {
+        syncThemeToArtwork(st.artwork);
+      }
+    } catch (_) {}
+  }, 1500);
 
   return { open, close, toggle, isOpen: () => isOpen };
 })();

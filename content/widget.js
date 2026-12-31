@@ -16,47 +16,44 @@
       * { box-sizing: border-box; font-family: "JetBrains Mono", "Consolas", monospace; }
 
       .dock {
+        /* Album-synced interior colors (updated dynamically via jammer-palette) */
         --bg: #0d0d0f;
         --header-bg: #151519;
         --surface: #16161b;
-        --border: #e4e4e7;
-        --shadow: #e4e4e7;
         --accent: #e4e4e7;
         --accent-fg: #09090b;
-        --muted: #9a9aa8;
+        --muted: #a4a4b2;
         --sub-border: #2c2c35;
+
+        /* Role-specific border & shadow */
+        --border: var(--accent);
+        --shadow: var(--accent);
+        --role-bg: var(--accent);
+        --role-fg: var(--accent-fg);
 
         width: 312px;
         background: var(--bg);
         color: #f4f4f5;
-        border: 2px solid var(--border);
+        border: 2.5px solid var(--border);
         box-shadow: 5px 5px 0 var(--shadow);
         user-select: none;
-        transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+        transition: border-color 0.25s ease, box-shadow 0.25s ease, background 0.35s ease;
       }
 
+      /* Host / Controller: Distinct Electric Lime Border & Role Pill (Album-Synced Interior!) */
       .dock[data-theme="controller"] {
-        --bg: #0c0e0a;
-        --header-bg: #161b10;
-        --surface: #13180f;
         --border: #c6ff33;
         --shadow: #c6ff33;
-        --accent: #c6ff33;
-        --accent-fg: #080a05;
-        --muted: #a6b88a;
-        --sub-border: #2c381c;
+        --role-bg: #c6ff33;
+        --role-fg: #080a05;
       }
 
+      /* Listener / Member: Distinct Cyber Cyan Border & Role Pill (Album-Synced Interior!) */
       .dock[data-theme="member"] {
-        --bg: #080d14;
-        --header-bg: #0f1b28;
-        --surface: #0d1622;
         --border: #00e5ff;
         --shadow: #00e5ff;
-        --accent: #00e5ff;
-        --accent-fg: #041017;
-        --muted: #84b4c4;
-        --sub-border: #193244;
+        --role-bg: #00e5ff;
+        --role-fg: #041017;
       }
 
       .dock.collapsed { width: auto; }
@@ -99,8 +96,8 @@
         font-size: 9px;
         font-weight: 900;
         padding: 2px 6px;
-        background: var(--accent);
-        color: var(--accent-fg);
+        background: var(--role-bg);
+        color: var(--role-fg);
         text-transform: uppercase;
         letter-spacing: 0.06em;
         display: none;
@@ -341,7 +338,7 @@
         <div class="brand">
           <span class="dot" id="liveDot"></span>
           <span>JAMMER</span>
-          <span class="badge">${adapter.platform === "spotify" ? "SP" : "YTM"}</span>
+          <span class="badge">${adapter.platform === "spotify" ? "SP" : (adapter.platform === "youtube" ? "YT" : "YTM")}</span>
           <span class="role-pill" id="rolePill">HOST</span>
         </div>
         <div class="hdr-btns">
@@ -423,6 +420,37 @@
 
   const $ = (id) => shadow.getElementById(id);
   const dock = $("dock");
+
+  // Sync widget interior colors with the live album cover palette
+  function applyAlbumPaletteToDock(pal) {
+    if (!pal || !pal.dom || !pal.vib || !pal.dark) return;
+    const mix = (a, b, t) => [
+      Math.round(a[0] + (b[0] - a[0]) * t),
+      Math.round(a[1] + (b[1] - a[1]) * t),
+      Math.round(a[2] + (b[2] - a[2]) * t)
+    ];
+    const bg = pal.dark;
+    const hdr = mix(pal.dom, [14, 14, 18], 0.72);
+    const surf = mix(pal.dom, [16, 16, 22], 0.78);
+    const sub = mix(pal.vib, [40, 40, 50], 0.65);
+    const muted = mix(pal.vib, [215, 215, 225], 0.58);
+
+    dock.style.setProperty("--bg", `rgb(${bg.join(",")})`);
+    dock.style.setProperty("--header-bg", `rgb(${hdr.join(",")})`);
+    dock.style.setProperty("--surface", `rgb(${surf.join(",")})`);
+    dock.style.setProperty("--accent", `rgb(${pal.vib.join(",")})`);
+    dock.style.setProperty("--accent-fg", pal.onVib || "#09090b");
+    dock.style.setProperty("--sub-border", `rgb(${sub.join(",")})`);
+    dock.style.setProperty("--muted", `rgb(${muted.join(",")})`);
+  }
+
+  window.addEventListener("jammer-palette", (e) => {
+    if (e && e.detail) applyAlbumPaletteToDock(e.detail);
+  });
+  if (window.__JAMMER_PALETTE) {
+    applyAlbumPaletteToDock(window.__JAMMER_PALETTE);
+  }
+
   let lastDuration = 0;
 
   function fmtTime(sec) {
@@ -652,11 +680,11 @@
       } else if (payload.isController) {
         dock.setAttribute("data-theme", "controller");
         $("rolePill").textContent = payload.role === "host" ? "★ HOST" : "⚡ CTRL";
-        $("themeLabel").textContent = "CONTROLLER THEME";
+        $("themeLabel").textContent = "ALBUM · HOST";
       } else {
         dock.setAttribute("data-theme", "member");
         $("rolePill").textContent = "🎧 LISTENER";
-        $("themeLabel").textContent = "MEMBER THEME";
+        $("themeLabel").textContent = "ALBUM · LISTENER";
       }
 
       if (inRoom) {
@@ -683,7 +711,7 @@
           const isCtrl = m.role === "host" || payload.mode === "collab";
           const chip = document.createElement("span");
           chip.className = `chip ${isCtrl ? "ctrl" : "mem"}`;
-          chip.textContent = `${isCtrl ? "★ " : ""}${m.name} (${m.platform === "spotify" ? "SP" : "YTM"})`;
+          chip.textContent = `${isCtrl ? "★ " : ""}${m.name} (${m.platform === "spotify" ? "SP" : (m.platform === "youtube" ? "YT" : "YTM")})`;
           memEl.appendChild(chip);
         });
       }

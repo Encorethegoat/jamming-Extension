@@ -499,6 +499,11 @@ window.JAMMER_SYNC = (() => {
       (!roomData?.track?.title || !roomData?.playback?.isPlaying) &&
       isAuthoritativeLocally();
 
+    // Guard against SPA track-transition glitch where new title appears before position resets to 0
+    if (trackChanged && cur.duration > 0 && cur.position > 8 && lastLocalSnapshot && Math.abs(cur.position - lastLocalSnapshot.position) < 4) {
+      return;
+    }
+
     lastLocalSnapshot = { ...cur };
 
     if (trackChanged || playToggled || seeked || roomDesyncedStart) {
@@ -534,7 +539,9 @@ window.JAMMER_SYNC = (() => {
       if (local && local.isReady && (titleMatches || attempts > 12)) {
         suppressBroadcastUntil = Date.now() + 2600;
         const targetPos = computeExpectedPos(pb);
-        adapter.seekTo(targetPos);
+        if (Math.abs((local.position || 0) - targetPos) > 1.0 || targetPos < 2.5) {
+          adapter.seekTo(targetPos);
+        }
         if (pb.isPlaying) adapter.play();
         else adapter.pause();
         lastLocalSnapshot = { ...local, position: targetPos, isPlaying: pb.isPlaying };
@@ -610,14 +617,18 @@ window.JAMMER_SYNC = (() => {
       lastMatchAttemptAt = Date.now();
       emit("unavailable", null);
 
-      if (remoteTrack.sourcePlatform === adapter.platform && remoteTrack.sourceId) {
+      const bothYouTube = (remoteTrack.sourcePlatform === "youtube" || remoteTrack.sourcePlatform === "ytm") &&
+        (adapter.platform === "youtube" || adapter.platform === "ytm");
+      if ((remoteTrack.sourcePlatform === adapter.platform || bothYouTube) && remoteTrack.sourceId) {
         emit("status", `Loading "${remoteTrack.title}"...`);
         await adapter.playTrack({
           id: remoteTrack.sourceId,
           uri: adapter.platform === "spotify" ? `spotify:track:${remoteTrack.sourceId}` : undefined,
           url: adapter.platform === "spotify"
             ? `https://open.spotify.com/track/${remoteTrack.sourceId}`
-            : `https://music.youtube.com/watch?v=${remoteTrack.sourceId}`
+            : (adapter.platform === "youtube"
+              ? `https://www.youtube.com/watch?v=${remoteTrack.sourceId}`
+              : `https://music.youtube.com/watch?v=${remoteTrack.sourceId}`)
         });
         waitForPlayerAndSync(remotePlayback, remoteTrack.title);
         return;
@@ -635,7 +646,7 @@ window.JAMMER_SYNC = (() => {
         adapter.pause();
         emit("unavailable", {
           target: remoteTrack,
-          platform: adapter.platform === "spotify" ? "Spotify" : "YouTube Music",
+          platform: adapter.platform === "spotify" ? "Spotify" : (adapter.platform === "youtube" ? "YouTube" : "YouTube Music"),
           top3: ranked.top3
         });
       }

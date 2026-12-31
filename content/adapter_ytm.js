@@ -1,4 +1,11 @@
 window.JAMMER_ADAPTER = (() => {
+  let mpTelemetry = null;
+  window.addEventListener("message", (event) => {
+    if (event.source === window && event.data && event.data.type === "JAMMER_YTM_TELEMETRY") {
+      mpTelemetry = event.data;
+    }
+  });
+
   function getVideo() {
     const main = document.querySelector("#movie_player video.html5-main-video");
     if (main) return main;
@@ -73,43 +80,60 @@ window.JAMMER_ADAPTER = (() => {
       domArtist = raw.split("•")[0].trim();
     }
 
-    const title = (meta && meta.title) || domTitle;
-    const artist = (meta && meta.artist) || domArtist;
+    const hasFreshMp = Boolean(mpTelemetry && Date.now() - mpTelemetry.ts < 2000);
+    const title = (meta && meta.title) || domTitle || (hasFreshMp && mpTelemetry.title) || "";
+    const artist = (meta && meta.artist) || domArtist || (hasFreshMp && mpTelemetry.author) || "";
     if (!title) return null;
 
     const barTimes = readBarTimes();
-    let duration = video && Number.isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration) : 0;
-    let position = video && Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    let duration = 0;
+    let position = 0;
+    let isPlaying = false;
+    let isReady = false;
 
-    // Ground-truth timeline check: if player bar shows valid time and <video> disagrees by >1.5s, trust the player bar!
-    if (barTimes) {
+    // 1. Prefer live #movie_player API (immune to stale DOM / MSE buffer offsets)
+    if (hasFreshMp && mpTelemetry.duration > 0) {
+      duration = Math.round(mpTelemetry.duration);
+      position = Math.max(0, Math.min(duration, mpTelemetry.currentTime));
+      isPlaying = mpTelemetry.playerState === 1;
+      isReady = mpTelemetry.playerState !== -1 && duration > 0;
+    } else if (barTimes && barTimes.dur > 0) {
+      // 2. Fallback: player bar .time-info
       duration = barTimes.dur;
-      if (!video || !Number.isFinite(video.currentTime) || Math.abs(position - barTimes.pos) > 1.5) {
+      position = Math.max(0, Math.min(duration, barTimes.pos));
+      const playBtn = document.querySelector("ytmusic-player-bar #play-pause-button");
+      const btnTitle = (playBtn?.getAttribute("title") || playBtn?.getAttribute("aria-label") || "").toLowerCase();
+      isPlaying = video && video.readyState >= 2 ? (!video.paused && !video.ended) : btnTitle.includes("pause");
+      isReady = true;
+    } else if (video && Number.isFinite(video.duration) && video.duration > 0) {
+      // 3. Fallback: raw <video> element
+      duration = Math.round(video.duration);
+      position = Math.max(0, Math.min(duration, video.currentTime || 0));
+      isPlaying = !video.paused && !video.ended && video.readyState >= 2;
+      isReady = video.readyState >= 2;
+    }
+
+    // Sanity check: if player bar duration disagrees with movie_player by > 5s (mid-transition), wait for settle
+    if (hasFreshMp && barTimes && barTimes.dur > 0 && Math.abs(barTimes.dur - duration) > 5) {
+      // Prefer barTimes if it matches current track transition, or mark not-ready for 1 tick
+      if (barTimes.pos <= 3) {
+        duration = barTimes.dur;
         position = barTimes.pos;
       }
     }
 
-    const playBtn = document.querySelector("ytmusic-player-bar #play-pause-button");
-    const btnTitle = (playBtn?.getAttribute("title") || playBtn?.getAttribute("aria-label") || "").toLowerCase();
-    let isPlaying = false;
-    if (video && video.readyState >= 2) {
-      isPlaying = !video.paused && !video.ended;
-    } else if (btnTitle.includes("pause")) {
-      isPlaying = true;
-    } else if (navigator.mediaSession?.playbackState === "playing") {
-      isPlaying = true;
-    }
+    const vid = (hasFreshMp && mpTelemetry.videoId) || getVideoId();
 
     return {
       platform: "ytm",
-      id: getVideoId(),
+      id: vid,
       title,
       artist,
       artwork: getArtwork(meta),
       duration,
       position,
       isPlaying,
-      isReady: duration > 0 && (Boolean(video && video.readyState >= 2) || Boolean(barTimes))
+      isReady
     };
   }
 
